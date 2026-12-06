@@ -251,5 +251,9 @@ export default {
         } catch {
       return new Response("Invalid request", { status: 400 });
     }
+    },
+
+  async scheduled(controller, env, ctx) {
+    console.log("Revisión diaria de RTP iniciada:", new Date().toISOString());
   }
 };
