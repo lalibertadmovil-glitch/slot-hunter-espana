@@ -105,7 +105,52 @@ const CATALOGO = [
   "Treasure Mine Power Reels",
   "Treasure Mine"
 ];
-async function registrarRTP(env, registro) {
+
+async function comprobarFuenteRTP(env) {
+  const paginaUrl = "https://help.bet365.es/s/es-es/fair-payouts";
+
+  const respuesta = await fetch(paginaUrl);
+
+  if (!respuesta.ok) {
+    throw new Error("No se pudo consultar Bet365");
+  }
+
+  const html = await respuesta.text();
+  const enlace = html.match(/href=["']([^"']+\.pdf[^"']*)["']/i);
+
+  if (!enlace) {
+    throw new Error("No se encontró el PDF oficial");
+  }
+
+  const pdfUrl = new URL(enlace[1], paginaUrl).href;
+  const pdf = await fetch(pdfUrl);
+
+  if (!pdf.ok) {
+    throw new Error("No se pudo descargar el PDF");
+  }
+
+  const contenido = await pdf.arrayBuffer();
+  const hash = await crypto.subtle.digest("SHA-256", contenido);
+
+  const huella = Array.from(new Uint8Array(hash))
+    .map(byte => byte.toString(16).padStart(2, "0"))
+    .join("");
+
+  const clave = "bet365:rtp:pdf_hash";
+  const anterior = await env.RTP_DB.get(clave);
+
+  await env.RTP_DB.put(clave, huella);
+  await env.RTP_DB.put("bet365:rtp:pdf_url", pdfUrl);
+  await env.RTP_DB.put(
+    "bet365:rtp:ultima_revision",
+    new Date().toISOString()
+  );
+
+  return {
+    cambiado: anterior !== null && anterior !== huella,
+    primeraRevision: anterior === null
+  };
+}async function registrarRTP(env, registro) {
   const { juego, operador, rtp, fuente } = registro;
 
   if (!juego || !operador || !fuente) {
