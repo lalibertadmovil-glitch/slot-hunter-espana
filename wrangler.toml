@@ -2,3 +2,5 @@
 name = "slot-hunter-espana"
 main = "src/index.js"
 compatibility_date = "2026-12-06"
+[triggers]
+crons = ["30 11 * * *"]
