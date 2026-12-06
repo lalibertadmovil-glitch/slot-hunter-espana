@@ -190,16 +190,17 @@ export default {
       const chatId = message.chat.id;
       const command = message.text.trim().split(/\s+/)[0].toLowerCase();
 
-      let reply;
-            
-      switch (command) {
-                if (command.startsWith("/catalogo")) {
-        const numero = Number(command.replace("/catalogo", "")) || 1;
+            let reply;
+
+      const catalogMatch = command.match(/^\/catalogo(\d+)?$/);
+
+      if (catalogMatch) {
+        const numero = Number(catalogMatch[1]) || 1;
         const porPagina = 20;
         const totalPaginas = Math.ceil(CATALOGO.length / porPagina);
 
         if (numero < 1 || numero > totalPaginas) {
-          reply = `Hay ${totalPaginas} páginas. Usa /catalogo1 hasta /catalogo${totalPaginas}.`;
+          reply = `Hay ${totalPaginas} páginas. Usa /catalogo hasta /catalogo${totalPaginas}.`;
         } else {
           const inicio = (numero - 1) * porPagina;
           const juegos = CATALOGO.slice(inicio, inicio + porPagina);
@@ -208,42 +209,28 @@ export default {
             `🎰 CATÁLOGO BET365 ESPAÑA\n` +
             `Página ${numero} de ${totalPaginas}\n\n` +
             juegos.map((juego, i) => `${inicio + i + 1}. ${juego}`).join("\n") +
-            `\n\nTotal recopilado: ${CATALOGO.length} juegos.`;
+            `\n\nTotal recopilado: ${CATALOGO.length} juegos.\n` +
+            `Consulta otra página con /catalogo${numero + 1}.`;
         }
-                }
-        case "/start":
-          reply = "🎰 SLOT HUNTER ESPAÑA\n\nBot conectado correctamente.\n\nEscribe /ayuda para ver los comandos.";
-          break;
-        case "/ayuda":
-          /catalogo - Ver las tragaperras recopiladas
-          reply = "📋 COMANDOS DISPONIBLES\n\n/start - Iniciar el bot\n/estado - Estado del servicio\n/criterios - Criterios estadísticos\n\nEste bot no predice premios ni garantiza ganancias.";
-          break;
-        case "/estado":
-          reply = "🟢 Servicio activo.\n\nLa conexión con Telegram funciona. Todavía no hay una fuente de datos de Bet365 conectada.";
-          break;
-        case "/criterios":
-          reply = "📊 CRITERIOS ESTADÍSTICOS\n\nAnalizaremos únicamente datos públicos o autorizados y su calidad.\n\nEl RTP es una media teórica a largo plazo. Las tiradas independientes no permiten predecir cuándo pagará una slot.";
-          break;
-        default:
-          reply = "No reconozco ese comando. Escribe /ayuda.";
-      }
+      } else {
+        switch (command) {
+          case "/start":
+            reply = "🎰 SLOT HUNTER ESPAÑA\n\nBot conectado correctamente.\n\nEscribe /ayuda para ver los comandos.";
+            break;
 
-      const response = await fetch(
-        `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chat_id: chatId, text: reply })
+          case "/ayuda":
+            reply = "📋 COMANDOS DISPONIBLES\n\n/start - Iniciar el bot\n/catalogo - Ver las tragaperras recopiladas\n/estado - Estado del servicio\n/criterios - Criterios estadísticos\n\nEste bot no predice premios ni garantiza ganancias.";
+            break;
+
+          case "/estado":
+            reply = "🟢 Servicio activo.\n\nLa conexión con Telegram funciona. Todavía no hay una fuente de datos de Bet365 conectada.";
+            break;
+
+          case "/criterios":
+            reply = "📊 CRITERIOS ESTADÍSTICOS\n\nAnalizaremos únicamente datos públicos o autorizados y su calidad.\n\nEl RTP es una media teórica a largo plazo. Las tiradas independientes no permiten predecir cuándo pagará una slot.";
+            break;
+
+          default:
+            reply = "No reconozco ese comando. Escribe /ayuda.";
         }
-      );
-
-      if (!response.ok) {
-        return new Response("Telegram API error", { status: 502 });
       }
-
-      return new Response("OK");
-    } catch {
-      return new Response("Invalid request", { status: 400 });
-    }
-  }
-};
