@@ -1,3 +1,110 @@
+const CATALOGO = [
+  "King's Mystery",
+  "Mega Fire Blaze: Khonsu God of Moon PowerPlay Jackpot",
+  "Giga Bass GigaBlox",
+  "Purrrminator",
+  "Rich Wilde and the Tome of Dead",
+  "Jungle Pop",
+  "4 Fantastic Fish GigaBlox",
+  "Torrente Again",
+  "Age of the Gods: Wheels of Olympus",
+  "Spin O'Reely Gold Blitz",
+  "Amazing Legends Olympus",
+  "Pinata Explosivo",
+  "Legion Gold Victory!",
+  "Mystery Egg Surprise",
+  "White Wolf Moon",
+  "Kraken's Cove",
+  "Flamenco Pasión",
+  "Escape the Pyramid - Fire & Ice",
+  "Living With Stan",
+  "Fonzo's Feline Fortunes",
+  "Aztec Gems Megaways",
+  "Wild Wild Pearls",
+  "Twister",
+  "Piggies And The Bank Cash Collect & Link",
+  "Valley of the Dead",
+  "Wild Yield",
+  "Hot Rod Racers",
+  "Book Of Power",
+  "Wild Hike",
+  "Wild Chapo 2",
+  "La Fiesta",
+  "Top Dawg$",
+  "Snake Arena",
+  "Cluster Tumble",
+  "Wild Chapo",
+  "TNT Tumble",
+  "Banana Town",
+  "Templar Tumble",
+  "Iron Bank",
+  "Floating Dragon Megaways",
+  "Black Bull",
+  "The Dog House Megaways",
+  "Book of the Fallen",
+  "Gems Bonanza",
+  "Wild Hop & Drop",
+  "Fruit Party 2",
+  "Hyper Strike Cash Megaways",
+  "RainBalls",
+  "Joker's Luck",
+  "Buffalo Lightning",
+  "Big Buffalo",
+  "Wild Lava",
+  "Alcatraz",
+  "Football Glory",
+  "8 Immortals: Divine Blossom",
+  "Kingdoms Rise: Chasm of Fear",
+  "Arévalo",
+  "Reel Madness: Symbol Selector",
+  "Cash Capacitor",
+  "Escaping Salem",
+  "Magic Forge",
+  "Midnight Wilds",
+  "Hainan Ice",
+  "Aramís Fuster La Bruja",
+  "Book of Ra deluxe 10",
+  "Fire Blaze: Tsai Shen's Gift",
+  "Fiesta Heatwave",
+  "Aldo's Journey",
+  "Ice Wolf",
+  "Jesterprize 5000",
+  "Dr Elemento’s Polar Plot",
+  "Voodoo Gold",
+  "Wild Chase: Tokyo Go",
+  "Samurai vs Ninja",
+  "Golden Egypt",
+  "8 Immortals: Awaken the Dragon",
+  "Lucky Tokyo Fortunes",
+  "Hand of Anubis",
+  "Dork Unit",
+  "Boat Bonanza",
+  "Lost Gold of the Seven Seas",
+  "Raven Rising",
+  "Ancient Gods: Apple of Discord",
+  "Thunderstruck Stormchaser",
+  "Big Scary Fortune",
+  "Wheel of Fortune Elegant Emeralds",
+  "Apocalypse Returns Infectious X",
+  "Dragon's Clusterbuster",
+  "Fire Blaze: Green Wizard",
+  "Sticky Bandits Trail of Blood",
+  "O'Reilly's Riches",
+  "Witchin Winnin",
+  "Mega Don",
+  "Heavenly Gold",
+  "777 Super BIG BuildUp Deluxe",
+  "Untamed Gorilla: Ruby Rise",
+  "Big Wheel Bonus",
+  "Hawaii Five-O",
+  "Gem Revolver",
+  "Toshi Video Club",
+  "8 Immortals: Zhang Guolao's Combat Quest",
+  "Ancient Gods: Gilgamesh & Enkidu",
+  "Vault Cracker",
+  "Treasure Mine Power Reels",
+  "Treasure Mine"
+];
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -84,12 +191,31 @@ export default {
       const command = message.text.trim().split(/\s+/)[0].toLowerCase();
 
       let reply;
-
+            
       switch (command) {
+                if (command.startsWith("/catalogo")) {
+        const numero = Number(command.replace("/catalogo", "")) || 1;
+        const porPagina = 20;
+        const totalPaginas = Math.ceil(CATALOGO.length / porPagina);
+
+        if (numero < 1 || numero > totalPaginas) {
+          reply = `Hay ${totalPaginas} páginas. Usa /catalogo1 hasta /catalogo${totalPaginas}.`;
+        } else {
+          const inicio = (numero - 1) * porPagina;
+          const juegos = CATALOGO.slice(inicio, inicio + porPagina);
+
+          reply =
+            `🎰 CATÁLOGO BET365 ESPAÑA\n` +
+            `Página ${numero} de ${totalPaginas}\n\n` +
+            juegos.map((juego, i) => `${inicio + i + 1}. ${juego}`).join("\n") +
+            `\n\nTotal recopilado: ${CATALOGO.length} juegos.`;
+        }
+                }
         case "/start":
           reply = "🎰 SLOT HUNTER ESPAÑA\n\nBot conectado correctamente.\n\nEscribe /ayuda para ver los comandos.";
           break;
         case "/ayuda":
+          /catalogo - Ver las tragaperras recopiladas
           reply = "📋 COMANDOS DISPONIBLES\n\n/start - Iniciar el bot\n/estado - Estado del servicio\n/criterios - Criterios estadísticos\n\nEste bot no predice premios ni garantiza ganancias.";
           break;
         case "/estado":
