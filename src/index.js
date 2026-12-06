@@ -379,5 +379,12 @@ case "/kvtest":
 
   async scheduled(controller, env, ctx) {
     console.log("Revisión diaria de RTP iniciada:", new Date().toISOString());
+    try {
+  const resultado = await comprobarFuenteRTP(env);
+
+  console.log("Comprobación Bet365:", JSON.stringify(resultado));
+} catch (error) {
+  console.error("Error en revisión Bet365:", error.message);
+}
   }
 };
