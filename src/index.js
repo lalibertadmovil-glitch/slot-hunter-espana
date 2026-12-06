@@ -1,3 +1,4 @@
+
 const CATALOGO = [
   "King's Mystery",
   "Mega Fire Blaze: Khonsu God of Moon PowerPlay Jackpot",
@@ -106,13 +107,18 @@ const CATALOGO = [
   "Treasure Mine"
 ];
 
+// Comprueba si ha cambiado el PDF oficial de pagos de Bet365.
+// Esta función NO extrae los porcentajes RTP de los juegos.
 async function comprobarFuenteRTP(env) {
-  const paginaUrl = "https://help.bet365.es/s/es-es/fair-payouts";
+  if (!env.RTP_DB) {
+    throw new Error("Falta configurar la base de datos RTP_DB");
+  }
 
+  const paginaUrl = "https://help.bet365.es/s/es-es/fair-payouts";
   const respuesta = await fetch(paginaUrl);
 
   if (!respuesta.ok) {
-    throw new Error("No se pudo consultar Bet365");
+    throw new Error("No se pudo consultar la página de Bet365");
   }
 
   const html = await respuesta.text();
@@ -148,9 +154,17 @@ async function comprobarFuenteRTP(env) {
 
   return {
     cambiado: anterior !== null && anterior !== huella,
-    primeraRevision: anterior === null
+    primeraRevision: anterior === null,
+    pdfUrl
   };
-}async function registrarRTP(env, registro) {
+}
+
+// Guarda un registro RTP cuando se dispone de una fuente verificable.
+async function registrarRTP(env, registro) {
+  if (!env.RTP_DB) {
+    throw new Error("Falta configurar la base de datos RTP_DB");
+  }
+
   const { juego, operador, rtp, fuente } = registro;
 
   if (!juego || !operador || !fuente) {
@@ -158,11 +172,13 @@ async function comprobarFuenteRTP(env) {
   }
 
   const valor = Number(rtp);
+
   if (!Number.isFinite(valor) || valor <= 0 || valor > 100) {
     throw new Error("RTP no válido");
   }
 
   const url = new URL(fuente);
+
   if (!["http:", "https:"].includes(url.protocol)) {
     throw new Error("Fuente no válida");
   }
@@ -202,30 +218,24 @@ async function comprobarFuenteRTP(env) {
 
   return { cambiado: true, cambio };
 }
+
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname === "/kv-test") {
-  await env.RTP_DB.put("prueba", "conectado");
-  const resultado = await env.RTP_DB.get("prueba");
-
-  return new Response(
-    resultado === "conectado" ? "KV conectado correctamente" : "Error KV",
-    { status: resultado === "conectado" ? 200 : 500 }
-  );
-}
     const url = new URL(request.url);
 
-    // Página principal: comprobar que el Worker está activo
+    // Página principal
     if (request.method === "GET" && url.pathname === "/") {
       return new Response("SLOT HUNTER ESPAÑA activo");
     }
 
-    // Formulario privado para configurar el webhook
+    // Formulario para configurar el webhook de Telegram
     if (request.method === "GET" && url.pathname === "/setup") {
       return new Response(`<!doctype html>
 <html lang="es">
-<head><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Conectar Telegram</title></head>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conectar Telegram</title>
+</head>
 <body>
 <h2>Conectar SLOT HUNTER ESPAÑA</h2>
 <form method="POST" action="/setup">
@@ -233,15 +243,18 @@ export default {
 <input type="password" name="key" required>
 <button type="submit">Conectar Telegram</button>
 </form>
-</body></html>`, {
+</body>
+</html>`, {
         headers: { "Content-Type": "text/html; charset=UTF-8" }
       });
     }
 
-    // Configurar el webhook sin poner el token en el navegador
+    // Configuración del webhook
     if (request.method === "POST" && url.pathname === "/setup") {
       if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
-        return new Response("Faltan secretos de configuración", { status: 500 });
+        return new Response("Faltan secretos de configuración", {
+          status: 500
+        });
       }
 
       const form = await request.formData();
@@ -266,12 +279,36 @@ export default {
       const result = await telegramResponse.json();
 
       if (!telegramResponse.ok || !result.ok) {
-        return new Response("Telegram no pudo configurar el webhook. Revisa los secretos.", {
-          status: 502
-        });
+        return new Response(
+          "Telegram no pudo configurar el webhook. Revisa los secretos.",
+          { status: 502 }
+        );
       }
 
-      return new Response("¡Telegram conectado correctamente! Ya puedes volver a tu bot.");
+      return new Response(
+        "¡Telegram conectado correctamente! Ya puedes volver a tu bot."
+      );
+    }
+
+    // Prueba de conexión con KV desde el navegador
+    if (request.method === "GET" && url.pathname === "/kv-test") {
+      try {
+        if (!env.RTP_DB) {
+          throw new Error("No existe el vínculo RTP_DB");
+        }
+
+        await env.RTP_DB.put("prueba", "conectado");
+        const resultado = await env.RTP_DB.get("prueba");
+
+        return new Response(
+          resultado === "conectado"
+            ? "KV conectado correctamente"
+            : "Error KV",
+          { status: resultado === "conectado" ? 200 : 500 }
+        );
+      } catch (error) {
+        return new Response("Error KV: " + error.message, { status: 500 });
+      }
     }
 
     // Telegram solo puede enviar actualizaciones mediante POST
@@ -279,9 +316,14 @@ export default {
       return new Response("Not found", { status: 404 });
     }
 
-    const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+    const secret = request.headers.get(
+      "X-Telegram-Bot-Api-Secret-Token"
+    );
 
-    if (!env.TELEGRAM_WEBHOOK_SECRET || secret !== env.TELEGRAM_WEBHOOK_SECRET) {
+    if (
+      !env.TELEGRAM_WEBHOOK_SECRET ||
+      secret !== env.TELEGRAM_WEBHOOK_SECRET
+    ) {
       return new Response("Unauthorized", { status: 401 });
     }
 
@@ -294,9 +336,15 @@ export default {
       }
 
       const chatId = message.chat.id;
-      const command = message.text.trim().split(/\s+/)[0].toLowerCase().split("@")[0];
-            let reply;
+      const command = message.text
+        .trim()
+        .split(/\s+/)[0]
+        .toLowerCase()
+        .split("@")[0];
 
+      let reply;
+
+      // Catálogo paginado
       const catalogMatch = command.match(/^\/catalogo(\d+)?$/);
 
       if (catalogMatch) {
@@ -311,46 +359,82 @@ export default {
           const juegos = CATALOGO.slice(inicio, inicio + porPagina);
 
           reply =
-            `🎰 CATÁLOGO BET365 ESPAÑA\n` +
+            `🎰 CATÁLOGO RECOPILADO\n` +
             `Página ${numero} de ${totalPaginas}\n\n` +
             juegos.map((juego, i) => `${inicio + i + 1}. ${juego}`).join("\n") +
-            `\n\nTotal recopilado: ${CATALOGO.length} juegos.\n` +
-            `Consulta otra página con /catalogo${numero + 1}.`;
+            `\n\nTotal recopilado: ${CATALOGO.length} juegos.` +
+            (numero < totalPaginas
+              ? `\nConsulta la siguiente página con /catalogo${numero + 1}.`
+              : "");
         }
       } else {
         switch (command) {
           case "/start":
-            reply = "🎰 SLOT HUNTER ESPAÑA\n\nBot conectado correctamente.\n\nEscribe /ayuda para ver los comandos.";
+            reply =
+              "🎰 SLOT HUNTER ESPAÑA\n\n" +
+              "Bot conectado correctamente.\n\n" +
+              "Escribe /ayuda para ver los comandos.";
             break;
 
           case "/ayuda":
-            reply = "📋 COMANDOS DISPONIBLES\n\n/start - Iniciar el bot\n/catalogo - Ver las tragaperras recopiladas\n/estado - Estado del servicio\n/criterios - Criterios estadísticos\n\nEste bot no predice premios ni garantiza ganancias.";
+            reply =
+              "📋 COMANDOS DISPONIBLES\n\n" +
+              "/start - Iniciar el bot\n" +
+              "/catalogo - Ver las tragaperras recopiladas\n" +
+              "/estado - Estado del servicio\n" +
+              "/criterios - Criterios estadísticos\n" +
+              "/kvtest - Comprobar la base de datos\n" +
+              "/rtp - Consultar registros RTP\n\n" +
+              "Este bot no predice premios ni garantiza ganancias.";
             break;
-case "/kvtest":
-  try {
-    await env.RTP_DB.put("prueba", "conectado");
-    const resultado = await env.RTP_DB.get("prueba");
 
-    reply = resultado === "conectado"
-      ? "✅ KV FUNCIONA: puedo guardar y recuperar datos."
-      : "❌ KV no ha devuelto el dato esperado.";
-  } catch (error) {
-    reply = "❌ Error al conectar con KV: " + error.message;
-  }
-  break;
-          case "/rtp":
-  try {
-    const datos = await env.RTP_DB.list({ prefix: "rtp:" });
-    reply = `📊 REGISTRO RTP\n\nJuegos con RTP guardado: ${datos.keys.length}\n\nLos datos deben proceder de fuentes oficiales verificadas.`;
-  } catch (error) {
-    reply = "❌ No se pudo consultar el registro RTP.";
-  }
-  break;
-            reply = "🟢 Servicio activo.\n\nLa conexión con Telegram funciona. Todavía no hay una fuente de datos de Bet365 conectada.";
+          case "/estado":
+            reply =
+              "🟢 Servicio activo.\n\n" +
+              "La conexión con Telegram funciona. " +
+              "Todavía no hay una fuente de datos de Bet365 conectada para obtener automáticamente los RTP de cada juego.";
             break;
 
           case "/criterios":
-            reply = "📊 CRITERIOS ESTADÍSTICOS\n\nAnalizaremos únicamente datos públicos o autorizados y su calidad.\n\nEl RTP es una media teórica a largo plazo. Las tiradas independientes no permiten predecir cuándo pagará una slot.";
+            reply =
+              "📊 CRITERIOS ESTADÍSTICOS\n\n" +
+              "Analizaremos únicamente datos públicos o autorizados y su calidad.\n\n" +
+              "El RTP es una media teórica a largo plazo. " +
+              "Las tiradas independientes no permiten predecir cuándo pagará una slot.";
+            break;
+
+          case "/kvtest":
+            try {
+              if (!env.RTP_DB) {
+                throw new Error("No existe el vínculo RTP_DB");
+              }
+
+              await env.RTP_DB.put("prueba", "conectado");
+              const resultado = await env.RTP_DB.get("prueba");
+
+              reply = resultado === "conectado"
+                ? "✅ KV FUNCIONA: puedo guardar y recuperar datos."
+                : "❌ KV no ha devuelto el dato esperado.";
+            } catch (error) {
+              reply = "❌ Error al conectar con KV: " + error.message;
+            }
+            break;
+
+          case "/rtp":
+            try {
+              if (!env.RTP_DB) {
+                throw new Error("No existe el vínculo RTP_DB");
+              }
+
+              const datos = await env.RTP_DB.list({ prefix: "rtp:" });
+
+              reply =
+                `📊 REGISTRO RTP\n\n` +
+                `Juegos con RTP guardado: ${datos.keys.length}\n\n` +
+                "Los datos deben proceder de fuentes oficiales verificadas.";
+            } catch (error) {
+              reply = "❌ No se pudo consultar el registro RTP: " + error.message;
+            }
             break;
 
           default:
@@ -358,12 +442,16 @@ case "/kvtest":
         }
       }
 
+      // Enviar respuesta a Telegram
       const response = await fetch(
         `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ chat_id: chatId, text: reply })
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: reply
+          })
         }
       );
 
@@ -372,18 +460,25 @@ case "/kvtest":
       }
 
       return new Response("OK");
-        } catch {
+
+    } catch (error) {
+      console.error("Error procesando actualización:", error);
       return new Response("Invalid request", { status: 400 });
     }
-    },
+  },
 
+  // Revisión programada de la fuente oficial
   async scheduled(controller, env, ctx) {
-    console.log("Revisión diaria de RTP iniciada:", new Date().toISOString());
-    try {
-  const resultado = await comprobarFuenteRTP(env);
+    console.log(
+      "Revisión programada iniciada:",
+      new Date().toISOString()
+    );
 
-  console.log("Comprobación Bet365:", JSON.stringify(resultado));
-} catch (error) {
-  console.error("Error en revisión Bet365:", error.message);
-        }
+    try {
+      const resultado = await comprobarFuenteRTP(env);
+      console.log("Comprobación Bet365:", JSON.stringify(resultado));
+    } catch (error) {
+      console.error("Error en revisión Bet365:", error.message);
+    }
   }
+};
