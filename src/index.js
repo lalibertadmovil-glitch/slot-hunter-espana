@@ -234,7 +234,6 @@ export default {
             reply = "No reconozco ese comando. Escribe /ayuda.";
         }
       }
-        }
 
       const response = await fetch(
         `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
