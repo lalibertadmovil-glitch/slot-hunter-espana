@@ -229,7 +229,18 @@ export default {
           case "/ayuda":
             reply = "📋 COMANDOS DISPONIBLES\n\n/start - Iniciar el bot\n/catalogo - Ver las tragaperras recopiladas\n/estado - Estado del servicio\n/criterios - Criterios estadísticos\n\nEste bot no predice premios ni garantiza ganancias.";
             break;
+case "/kvtest":
+  try {
+    await env.RTP_DB.put("prueba", "conectado");
+    const resultado = await env.RTP_DB.get("prueba");
 
+    reply = resultado === "conectado"
+      ? "✅ KV FUNCIONA: puedo guardar y recuperar datos."
+      : "❌ KV no ha devuelto el dato esperado.";
+  } catch (error) {
+    reply = "❌ Error al conectar con KV: " + error.message;
+  }
+  break;
           case "/estado":
             reply = "🟢 Servicio activo.\n\nLa conexión con Telegram funciona. Todavía no hay una fuente de datos de Bet365 conectada.";
             break;
