@@ -107,6 +107,15 @@ const CATALOGO = [
 ];
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).pathname === "/kv-test") {
+  await env.RTP_DB.put("prueba", "conectado");
+  const resultado = await env.RTP_DB.get("prueba");
+
+  return new Response(
+    resultado === "conectado" ? "KV conectado correctamente" : "Error KV",
+    { status: resultado === "conectado" ? 200 : 500 }
+  );
+}
     const url = new URL(request.url);
 
     // Página principal: comprobar que el Worker está activo
