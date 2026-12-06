@@ -234,3 +234,25 @@ export default {
             reply = "No reconozco ese comando. Escribe /ayuda.";
         }
       }
+        }
+
+      const response = await fetch(
+        `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_id: chatId, text: reply })
+        }
+      );
+
+      if (!response.ok) {
+        return new Response("Telegram API error", { status: 502 });
+      }
+
+      return new Response("OK");
+    } catch {
+      return new Response("Invalid request", { status: 400 });
+    }
+  }
+};
+    
