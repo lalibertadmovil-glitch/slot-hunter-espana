@@ -105,6 +105,58 @@ const CATALOGO = [
   "Treasure Mine Power Reels",
   "Treasure Mine"
 ];
+async function registrarRTP(env, registro) {
+  const { juego, operador, rtp, fuente } = registro;
+
+  if (!juego || !operador || !fuente) {
+    throw new Error("Faltan datos del registro");
+  }
+
+  const valor = Number(rtp);
+  if (!Number.isFinite(valor) || valor <= 0 || valor > 100) {
+    throw new Error("RTP no válido");
+  }
+
+  const url = new URL(fuente);
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw new Error("Fuente no válida");
+  }
+
+  const clave = `rtp:${encodeURIComponent(operador)}:${encodeURIComponent(juego)}`;
+  const anterior = await env.RTP_DB.get(clave, "json");
+
+  const nuevo = {
+    juego,
+    operador,
+    rtp: valor,
+    fuente,
+    fecha: new Date().toISOString()
+  };
+
+  await env.RTP_DB.put(clave, JSON.stringify(nuevo));
+
+  if (!anterior) {
+    return { cambiado: false, motivo: "Primer registro" };
+  }
+
+  if (Number(anterior.rtp) === valor) {
+    return { cambiado: false, motivo: "Sin cambios" };
+  }
+
+  const cambio = {
+    juego,
+    operador,
+    rtpAnterior: anterior.rtp,
+    rtpNuevo: valor,
+    fuente,
+    fecha: nuevo.fecha
+  };
+
+  const claveCambio = `cambio:${Date.now()}:${encodeURIComponent(juego)}`;
+  await env.RTP_DB.put(claveCambio, JSON.stringify(cambio));
+
+  return { cambiado: true, cambio };
+}
 export default {
   async fetch(request, env) {
     if (new URL(request.url).pathname === "/kv-test") {
