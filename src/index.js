@@ -293,7 +293,14 @@ case "/kvtest":
     reply = "❌ Error al conectar con KV: " + error.message;
   }
   break;
-          case "/estado":
+          case "/rtp":
+  try {
+    const datos = await env.RTP_DB.list({ prefix: "rtp:" });
+    reply = `📊 REGISTRO RTP\n\nJuegos con RTP guardado: ${datos.keys.length}\n\nLos datos deben proceder de fuentes oficiales verificadas.`;
+  } catch (error) {
+    reply = "❌ No se pudo consultar el registro RTP.";
+  }
+  break;
             reply = "🟢 Servicio activo.\n\nLa conexión con Telegram funciona. Todavía no hay una fuente de datos de Bet365 conectada.";
             break;
 
