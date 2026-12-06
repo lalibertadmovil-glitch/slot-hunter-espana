@@ -4,3 +4,6 @@ main = "src/index.js"
 compatibility_date = "2026-12-06"
 [triggers]
 crons = ["30 11 * * *"]
+[[kv_namespaces]]
+binding = "RTP_DB"
+id = "a677c6e4d1544ac181e2c6e3e35b4e50"
