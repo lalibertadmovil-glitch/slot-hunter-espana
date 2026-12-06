@@ -188,8 +188,7 @@ export default {
       }
 
       const chatId = message.chat.id;
-      const command = message.text.trim().split(/\s+/)[0].toLowerCase();
-
+      const command = message.text.trim().split(/\s+/)[0].toLowerCase().split("@")[0];
             let reply;
 
       const catalogMatch = command.match(/^\/catalogo(\d+)?$/);
