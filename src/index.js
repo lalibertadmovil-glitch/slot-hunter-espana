@@ -252,7 +252,6 @@ export default {
       return new Response("OK");
     } catch {
       return new Response("Invalid request", { status: 400 });
-    }
-  }
-};
+        }
+}
     
