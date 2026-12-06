@@ -385,6 +385,5 @@ case "/kvtest":
   console.log("Comprobación Bet365:", JSON.stringify(resultado));
 } catch (error) {
   console.error("Error en revisión Bet365:", error.message);
-
-    }
+        }
   }
