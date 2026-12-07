@@ -2,13 +2,8 @@
 import { extractText } from "unpdf";
 
 const TELEGRAM_API = "https://api.telegram.org";
-const FUENTE_BET365 =
-  "https://www.bet365.es/#/HO/";
-
-const CATALOGO = [
-  // Aquí puedes volver a incorporar los nombres de juegos
-  // de tu catálogo anterior.
-];
+const FUENTE_BET365 = "https://www.bet365.es/#/HO/";
+const CATALOGO = [];
 
 async function telegram(env, method, data) {
   const response = await fetch(
@@ -42,9 +37,7 @@ async function comprobarFuenteRTP(env) {
   }
 
   const pagina = await fetch(FUENTE_BET365, {
-    headers: {
-      "User-Agent": "Mozilla/5.0"
-    }
+    headers: { "User-Agent": "Mozilla/5.0" }
   });
 
   if (!pagina.ok) {
@@ -52,7 +45,6 @@ async function comprobarFuenteRTP(env) {
   }
 
   const html = await pagina.text();
-
   const coincidencias = [
     ...html.matchAll(/https?:\/\/[^"' ]+\.pdf[^"' ]*/gi)
   ];
@@ -62,7 +54,7 @@ async function comprobarFuenteRTP(env) {
   if (!enlace) {
     return {
       ok: false,
-      mensaje: "No se encontró un enlace PDF en la página consultada."
+      mensaje: "No se encontró un enlace PDF."
     };
   }
 
@@ -158,22 +150,15 @@ async function procesarMensaje(env, mensaje) {
   if (!mensaje?.text || !mensaje.chat?.id) return;
 
   const chatId = mensaje.chat.id;
-  const texto = mensaje.text.trim();
-  const comando = texto.split(" ")[0].toLowerCase();
+  const comando = mensaje.text.trim().split(" ")[0].toLowerCase();
 
   if (comando === "/start") {
     await enviarMensaje(
       env,
       chatId,
       "🎰 SLOT HUNTER ESPAÑA\n\n" +
-      "Bot de consulta de información pública sobre juegos.\n\n" +
-      "Comandos disponibles:\n" +
-      "/ayuda\n" +
-      "/estado\n" +
-      "/criterios\n" +
-      "/rtp\n" +
-      "/catalogo\n" +
-      "/kvtest"
+      "Comandos:\n" +
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/kvtest"
     );
     return;
   }
@@ -205,9 +190,9 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(
       env,
       chatId,
-      "El RTP es un porcentaje teórico calculado a largo plazo. " +
+      "El RTP es un porcentaje teórico a largo plazo. " +
       "No permite predecir cuándo pagará una máquina. " +
-      "Los resultados de cada partida son independientes."
+      "Cada partida tiene un resultado independiente."
     );
     return;
   }
@@ -219,7 +204,6 @@ async function procesarMensaje(env, mensaje) {
     }
 
     await env.RTP_DB.put("prueba_bot", "correcto");
-
     const valor = await env.RTP_DB.get("prueba_bot");
 
     await enviarMensaje(
@@ -227,7 +211,7 @@ async function procesarMensaje(env, mensaje) {
       chatId,
       valor === "correcto"
         ? "✅ KV conectado correctamente."
-        : "❌ No se pudo comprobar KV."
+        : "❌ Error en KV."
     );
     return;
   }
@@ -241,22 +225,28 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       "📊 INFORMACIÓN RTP\n\n" +
-      "Última revisión de la fuente: " +
-      (ultimaRevision || "Todavía no hay revisión registrada.") +
-      "\n\nEl texto del PDF puede almacenarse, pero sus tablas " +
-      "todavía no se interpretan automáticamente."
+      "Última revisión: " +
+      (ultimaRevision || "Sin revisión registrada.") +
+      "\n\nLa extracción de las tablas todavía no está automatizada."
     );
     return;
   }
 
   if (comando.startsWith("/catalogo")) {
-    const numero = parseInt(comando.replace("/catalogo", ""), 10) || 1;
-    const porPagina = 20;
-    const inicio = (numero - 1) * porPagina;
-    const juegos = CATALOGO.slice(inicio, inicio + porPagina);
+    const numero = parseInt(
+      comando.replace("/catalogo", ""),
+      10
+    ) || 1;
+
+    const inicio = (numero - 1) * 20;
+    const juegos = CATALOGO.slice(inicio, inicio + 20);
 
     if (!juegos.length) {
-      await enviarMensaje(env, chatId, "No hay juegos en esta página.");
+      await enviarMensaje(
+        env,
+        chatId,
+        "El catálogo todavía está pendiente de importar."
+      );
       return;
     }
 
@@ -281,38 +271,41 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    
-if (request.method === "GET" && url.pathname === "/bet365-test") {
-  try {
-    const respuesta = await fetch(
-      "https://casino.bet365.es/slots/all",
-      {
-        headers: {
-          "User-Agent": "Mozilla/5.0",
-          "Accept-Language": "es-ES,es;q=0.9"
-        }
-      }
-    );
-
-    const html = await respuesta.text();
-
-    const titulo = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-
-    return Response.json({
-      estado: respuesta.status,
-      caracteres: html.length,
-      titulo: titulo ? titulo[1].trim() : "Sin título",
-      contieneSlots: /slots|tragaperras/i.test(html),
-      contieneJuegos: /gameName|game-name|gameTitle/i.test(html)
-    });
-  } catch (error) {
-    return Response.json({
-      error: error.message
-    }, { status: 500 });
-  }
-}
-
+    if (request.method === "GET" && url.pathname === "/") {
       return new Response("SLOT HUNTER ESPAÑA activo");
+    }
+
+    // PRUEBA DE ACCESO AL CATÁLOGO DE BET365
+    if (request.method === "GET" && url.pathname === "/bet365-test") {
+      try {
+        const respuesta = await fetch(
+          "https://casino.bet365.es/slots/all",
+          {
+            headers: {
+              "User-Agent": "Mozilla/5.0",
+              "Accept-Language": "es-ES,es;q=0.9"
+            }
+          }
+        );
+
+        const html = await respuesta.text();
+        const titulo = html.match(
+          /<title[^>]*>([\s\S]*?)<\/title>/i
+        );
+
+        return Response.json({
+          estado: respuesta.status,
+          caracteres: html.length,
+          titulo: titulo ? titulo[1].trim() : "Sin título",
+          contieneSlots: /slots|tragaperras/i.test(html),
+          contieneJuegos: /gameName|game-name|gameTitle/i.test(html)
+        });
+      } catch (error) {
+        return Response.json(
+          { error: error.message },
+          { status: 500 }
+        );
+      }
     }
 
     if (request.method === "GET" && url.pathname === "/kv-test") {
@@ -330,10 +323,8 @@ if (request.method === "GET" && url.pathname === "/bet365-test") {
     }
 
     if (request.method === "GET" && url.pathname === "/setup") {
-      const webhook = `${url.origin}/`;
-
       const resultado = await telegram(env, "setWebhook", {
-        url: webhook,
+        url: `${url.origin}/`,
         secret_token: env.TELEGRAM_WEBHOOK_SECRET
       });
 
@@ -373,11 +364,9 @@ if (request.method === "GET" && url.pathname === "/bet365-test") {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(
-      comprobarFuenteRTP(env).then(resultado => {
-        console.log("Revisión RTP:", resultado);
-      }).catch(error => {
-        console.error("Error en revisión RTP:", error);
-      })
+      comprobarFuenteRTP(env)
+        .then(resultado => console.log("Revisión RTP:", resultado))
+        .catch(error => console.error("Error RTP:", error))
     );
   }
 };
