@@ -1,7 +1,10 @@
-
 name = "slot-hunter-espana"
 main = "src/index.js"
 compatibility_date = "2026-12-06"
+
+[[kv_namespaces]]
+binding = "RTP_DB"
+id = "a677c6e4d1544ac181e2c6e3e35b4e50"
 
 [triggers]
 crons = ["*/5 * * * *"]
