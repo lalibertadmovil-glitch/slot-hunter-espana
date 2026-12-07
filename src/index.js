@@ -292,19 +292,7 @@ export default {
         });
 
         const texto = await respuesta.text();
-
-        let datos;
-
-        try {
-          datos = JSON.parse(texto);
-        } catch {
-          return Response.json({
-            estado: respuesta.status,
-            tipoContenido: respuesta.headers.get("content-type"),
-            error: "La fuente no devolvió JSON válido",
-            muestra: texto.slice(0, 500)
-          });
-        }
+        const datos = JSON.parse(texto);
 
         if (!respuesta.ok) {
           return Response.json({
@@ -337,7 +325,107 @@ export default {
       }
     }
 
-    if (request.method === "GET" && url.pathname === "/kv-test") {
+    if (
+      request.method === "GET" &&
+      url.pathname === "/importar"
+    ) {
+      try {
+        if (!env.RTP_DB) {
+          return Response.json({
+            error: "KV RTP_DB no está configurado"
+          }, { status: 500 });
+        }
+
+        const solicitado = Number(
+          url.searchParams.get("offset") || 0
+        );
+
+        if (
+          !Number.isInteger(solicitado) ||
+          solicitado < 0
+        ) {
+          return Response.json({
+            error: "El offset debe ser un número entero igual o mayor que cero"
+          }, { status: 400 });
+        }
+
+        const offset = solicitado;
+
+        const respuesta = await fetch(
+          `https://toolsgambling.com/api/rtp/list?game_type=slot&limit=100&sort=name&offset=${offset}`,
+          {
+            headers: {
+              "Accept": "application/json",
+              "User-Agent": "Mozilla/5.0"
+            }
+          }
+        );
+
+        const texto = await respuesta.text();
+
+        let datos;
+
+        try {
+          datos = JSON.parse(texto);
+        } catch {
+          return Response.json({
+            error: "La fuente no devolvió JSON válido",
+            muestra: texto.slice(0, 300)
+          }, { status: 502 });
+        }
+
+        if (!respuesta.ok) {
+          return Response.json({
+            estado: respuesta.status,
+            error: datos
+          }, { status: respuesta.status });
+        }
+
+        const juegos = Array.isArray(datos.items)
+          ? datos.items
+          : [];
+
+        if (juegos.length === 0) {
+          return Response.json({
+            mensaje: "No se recibieron juegos",
+            offset
+          });
+        }
+
+        await env.RTP_DB.put(
+          `catalogo:tools:${offset}`,
+          JSON.stringify(juegos)
+        );
+
+        const estado = {
+          totalFuente: datos.meta?.filtered ?? null,
+          juegosGuardadosEnEstaTanda: juegos.length,
+          offset,
+          siguienteOffset: offset + juegos.length,
+          ultimaImportacion: new Date().toISOString(),
+          atribucion: "ToolsGambling, CC BY 4.0"
+        };
+
+        await env.RTP_DB.put(
+          "catalogo:tools:estado",
+          JSON.stringify(estado)
+        );
+
+        return Response.json({
+          correcto: true,
+          ...estado
+        });
+      } catch (error) {
+        return Response.json({
+          error: error.message
+        }, { status: 500 });
+      }
+    }
+
+    if (
+      request.method === "GET" &&
+      url.pathname === "/kv-test"
+    ) {
       if (!env.RTP_DB) {
         return new Response("KV no configurado", { status: 500 });
       }
