@@ -76,56 +76,159 @@ async function enviarFacturaPremium(env, chatId) {
 }
 async function procesarPagoExitoso(env, mensaje) {
   const pago = mensaje?.successful_payment;
-  if (!pago || pago.currency !== "XTR" || pago.total_amount !== PRECIO_PREMIUM_STARS) return;
-  const chatId = mensaje.chat?.id;
-  const userId = mensaje.from?.id || chatId;
-  if (!chatId || !userId || pago.invoice_payload !== "slot_hot_premium_monthly:" + String(chatId)) return;
+  const chatId = mensaje?.chat?.id;
+  const userId = mensaje?.from?.id;
+  if (!pago || mensaje.chat?.type !== "private" || !chatId || !userId ||
+      String(chatId) !== String(userId) || pago.currency !== "XTR" ||
+      pago.total_amount !== PRECIO_PREMIUM_STARS ||
+      pago.invoice_payload !== "slot_hot_premium_monthly:" + String(userId)) return;
   if (!env.RTP_DB) throw new Error("KV RTP_DB no está configurado");
+
   const chargeId = pago.telegram_payment_charge_id;
-  if (!chargeId) return;
-  if (await env.RTP_DB.get("premium:pago:" + chargeId)) return;
-  const expiraEn = pago.subscription_expiration_date ? pago.subscription_expiration_date * 1000 : Date.now() + PERIODO_PREMIUM_SEGUNDOS * 1000;
-  await env.RTP_DB.put("premium:usuario:" + String(userId), JSON.stringify({
-    tipo: "premium", expiraEn, ultimoPago: Date.now(), telegramPaymentChargeId: chargeId, isRecurring: Boolean(pago.is_recurring)
-  }));
-  await env.RTP_DB.put("premium:pago:" + chargeId, "procesado");
+  const expiraEn = Number(pago.subscription_expiration_date) * 1000;
+  if (!chargeId || !Number.isFinite(expiraEn) || expiraEn <= 0) {
+    throw new Error("El pago no contiene identificadores o caducidad válidos");
+  }
+  const clavePago = "premium:pago:" + chargeId;
+  if (await env.RTP_DB.get(clavePago)) return;
+
+  const claveUsuario = "premium:usuario:" + String(userId);
+  const anterior = await env.RTP_DB.get(claveUsuario, "json") || {};
+  const expiraFinal = Math.max(Number(anterior.expiraEn || 0), expiraEn);
+  const chargeInicial = pago.is_first_recurring
+    ? chargeId
+    : (anterior.subscriptionChargeId || chargeId);
+
   await env.RTP_DB.put("premium:pago_detalle:" + chargeId, JSON.stringify({
     userId: String(userId), chatId: String(chatId), invoicePayload: pago.invoice_payload,
-    totalAmount: pago.total_amount, currency: pago.currency, procesadoEn: Date.now()
+    totalAmount: pago.total_amount, currency: pago.currency, procesadoEn: Date.now(),
+    subscriptionChargeId: chargeInicial, subscriptionExpirationDate: expiraEn,
+    isRecurring: Boolean(pago.is_recurring), isFirstRecurring: Boolean(pago.is_first_recurring)
   }));
-  await enviarMensaje(env, chatId, "⭐ ¡Pago recibido! SLOT HOT ESPAÑA Premium está activo hasta " + new Date(expiraEn).toISOString() + ".");
+  await env.RTP_DB.put(claveUsuario, JSON.stringify({
+    ...anterior, tipo: "premium", expiraEn: expiraFinal,
+    ultimoPago: Date.now(), ultimoPagoChargeId: chargeId,
+    subscriptionChargeId: chargeInicial, telegramPaymentChargeId: chargeInicial,
+    isRecurring: Boolean(pago.is_recurring), renovacionCancelada: false,
+    estadoSuscripcion: "active"
+  }));
+  await env.RTP_DB.put(clavePago, "procesado");
+  await enviarMensaje(env, chatId,
+    "⭐ ¡Pago recibido! SLOT HOT ESPAÑA Premium está activo hasta " +
+    new Date(expiraFinal).toISOString() + ". Para cancelar la próxima renovación usa /cancelarpremium.");
 }
+
 async function procesarReembolso(env, mensaje) {
   const reembolso = mensaje?.refunded_payment;
-  if (!reembolso || reembolso.currency !== "XTR" || reembolso.total_amount !== PRECIO_PREMIUM_STARS) return;
-  const chatId = mensaje.chat?.id;
-  const chargeId = reembolso.telegram_payment_charge_id;
-  if (!chatId || mensaje.chat?.type !== "private" || !chargeId || !env.RTP_DB) return;
+  const chatId = mensaje?.chat?.id;
+  const chargeId = reembolso?.telegram_payment_charge_id;
+  if (!reembolso || reembolso.currency !== "XTR" || reembolso.total_amount !== PRECIO_PREMIUM_STARS ||
+      !chatId || mensaje.chat?.type !== "private" || !chargeId || !env.RTP_DB) return;
+
   const detalle = await env.RTP_DB.get("premium:pago_detalle:" + chargeId, "json");
   if (!detalle || detalle.userId !== String(chatId) ||
       reembolso.invoice_payload !== "slot_hot_premium_monthly:" + String(chatId)) return;
-  if (await env.RTP_DB.get("premium:reembolso:" + chargeId)) return;
+  const claveReembolso = "premium:reembolso:" + chargeId;
+  if (await env.RTP_DB.get(claveReembolso)) return;
+
   const claveUsuario = "premium:usuario:" + String(chatId);
   const accesoActual = await env.RTP_DB.get(claveUsuario, "json");
-  if (accesoActual?.telegramPaymentChargeId === chargeId) {
+  const esPagoVigente = accesoActual?.ultimoPagoChargeId === chargeId;
+  if (esPagoVigente) {
     accesoActual.expiraEn = Date.now();
     accesoActual.reembolsado = true;
     await env.RTP_DB.put(claveUsuario, JSON.stringify(accesoActual));
   }
-  await env.RTP_DB.put("premium:reembolso:" + chargeId, JSON.stringify({
-    userId: String(chatId), totalAmount: reembolso.total_amount, fecha: Date.now()
+
+  // Si se reembolsa el primer cargo, intentamos detener futuras renovaciones.
+  if (detalle.subscriptionChargeId === chargeId && accesoActual?.subscriptionChargeId) {
+    try {
+      await telegram(env, "editUserStarSubscription", {
+        user_id: Number(chatId),
+        telegram_payment_charge_id: accesoActual.subscriptionChargeId,
+        is_canceled: true
+      });
+    } catch (error) {
+      console.error("No se pudo cancelar la renovación tras el reembolso:", error);
+    }
+  }
+
+  await env.RTP_DB.put(claveReembolso, JSON.stringify({
+    userId: String(chatId), totalAmount: reembolso.total_amount, fecha: Date.now(),
+    revocoAcceso: Boolean(esPagoVigente)
   }));
   await enviarMensaje(env, chatId,
-    accesoActual?.telegramPaymentChargeId === chargeId
-      ? "↩️ Hemos registrado el reembolso. El acceso Premium asociado a ese pago ha sido desactivado."
-      : "↩️ Hemos registrado el reembolso del pago. Tu acceso actual no se ha modificado porque corresponde a otro pago."
+    esPagoVigente
+      ? "↩️ Reembolso registrado. El acceso asociado a ese último pago ha sido desactivado."
+      : "↩️ Reembolso registrado. Tu acceso actual se mantiene porque corresponde a un periodo de pago posterior."
   );
 }
+
+async function procesarActualizacionSuscripcion(env, actualizacion) {
+  const sub = actualizacion?.subscription;
+  if (!sub?.user?.id || !sub.invoice_payload || !env.RTP_DB) return;
+  const userId = String(sub.user.id);
+  if (sub.invoice_payload !== "slot_hot_premium_monthly:" + userId) return;
+
+  const clave = "premium:usuario:" + userId;
+  const registro = await env.RTP_DB.get(clave, "json");
+  if (!registro) return;
+
+  const estadoAnterior = registro.estadoSuscripcion || "";
+  if (sub.state === "canceled") {
+    registro.renovacionCancelada = true;
+    registro.estadoSuscripcion = "canceled";
+  } else if (sub.state === "active") {
+    registro.renovacionCancelada = false;
+    registro.estadoSuscripcion = "active";
+  } else if (sub.state === "failed") {
+    registro.estadoSuscripcion = "failed";
+  } else {
+    return;
+  }
+  await env.RTP_DB.put(clave, JSON.stringify(registro));
+
+  if (estadoAnterior === registro.estadoSuscripcion) return;
+  const chatId = Number(userId);
+  const mensajes = {
+    canceled: "ℹ️ La renovación automática de Premium está cancelada. Mantendrás el acceso hasta la fecha ya pagada: " + new Date(registro.expiraEn).toISOString() + ".",
+    active: "✅ La renovación automática de Premium está activa de nuevo.",
+    failed: "⚠️ Telegram ha informado de que no se ha podido renovar Premium. Tu acceso actual se mantiene hasta la fecha ya pagada: " + new Date(registro.expiraEn).toISOString() + ". Revisa tu saldo de Stars y la suscripción en Telegram."
+  };
+  await enviarMensaje(env, chatId, mensajes[registro.estadoSuscripcion]);
+}
+
+async function cambiarRenovacionPremium(env, userId, cancelar) {
+  const id = String(userId);
+  const registro = await env.RTP_DB?.get("premium:usuario:" + id, "json");
+  if (!registro || !registro.expiraEn || registro.expiraEn <= Date.now()) {
+    return { ok: false, mensaje: "No encuentro una suscripción Premium activa que puedas gestionar." };
+  }
+  const chargeId = registro.subscriptionChargeId || registro.telegramPaymentChargeId;
+  if (!chargeId) {
+    return { ok: false, mensaje: "No encuentro el identificador de tu suscripción. Contacta con @slothotespana para que podamos revisarlo." };
+  }
+  await telegram(env, "editUserStarSubscription", {
+    user_id: Number(id),
+    telegram_payment_charge_id: chargeId,
+    is_canceled: Boolean(cancelar)
+  });
+  registro.renovacionCancelada = Boolean(cancelar);
+  registro.estadoSuscripcion = cancelar ? "canceled" : "active";
+  await env.RTP_DB.put("premium:usuario:" + id, JSON.stringify(registro));
+  return {
+    ok: true,
+    mensaje: cancelar
+      ? "✅ Renovación automática cancelada. Seguirás teniendo Premium hasta " + new Date(registro.expiraEn).toISOString() + ". No se hará el siguiente cobro."
+      : "✅ Renovación automática reactivada. La suscripción volverá a renovarse cada 30 días."
+  };
+}
+
 async function procesarPreCheckout(env, query) {
   const payload = query.invoice_payload || "";
-  const valido = payload.startsWith("slot_hot_premium_monthly:") &&
-    query.currency === "XTR" && query.total_amount === PRECIO_PREMIUM_STARS &&
-    payload === "slot_hot_premium_monthly:" + String(query.from?.id);
+  const valido = env.PAYMENTS_ENABLED === "true" &&
+    payload === "slot_hot_premium_monthly:" + String(query.from?.id) &&
+    query.currency === "XTR" && query.total_amount === PRECIO_PREMIUM_STARS;
   await telegram(env, "answerPreCheckoutQuery", {
     pre_checkout_query_id: query.id, ok: Boolean(valido),
     ...(!valido ? { error_message: "La factura no es válida. Vuelve a solicitarla desde /premium." } : {})
@@ -792,7 +895,7 @@ async function procesarMensaje(env, mensaje) {
       return;
     }
     if (acceso.tipo === "premium") {
-      await enviarMensaje(env, chatId, "⭐ Ya tienes Premium activo hasta " + new Date(acceso.expiraEn).toISOString() + ".");
+      await enviarMensaje(env, chatId, "⭐ Ya tienes Premium activo hasta " + new Date(acceso.expiraEn).toISOString() + ".\nRenovación: " + (acceso.renovacionCancelada ? "cancelada" : "automática") + ".\nUsa /cancelarpremium para cancelar o /reactivarpremium para reactivar.");
       return;
     }
     if (env.PAYMENTS_ENABLED !== "true") {
@@ -802,6 +905,21 @@ async function procesarMensaje(env, mensaje) {
     await enviarFacturaPremium(env, chatId);
     return;
   }
+  if (comando === "/cancelarpremium" || comando === "/reactivarpremium") {
+    if (mensaje.chat?.type !== "private" || String(chatId) !== String(userId)) {
+      await enviarMensaje(env, chatId, "Por seguridad, gestiona la suscripción desde el chat privado con el bot.");
+      return;
+    }
+    try {
+      const resultado = await cambiarRenovacionPremium(env, userId, comando === "/cancelarpremium");
+      await enviarMensaje(env, chatId, resultado.mensaje);
+    } catch (error) {
+      console.error("Error gestionando suscripción:", error);
+      await enviarMensaje(env, chatId, "No se pudo actualizar la renovación en Telegram. No hemos cambiado tu acceso. Contacta con @slothotespana si vuelve a ocurrir.");
+    }
+    return;
+  }
+
   if (env.ADMIN_CHAT_ID && String(userId) !== String(env.ADMIN_CHAT_ID)) {
     const acceso = await obtenerAcceso(env, userId);
     if (!acceso.activo && !["/ayuda", "/start", "/terms", "/paysupport"].includes(comando)) {
@@ -880,6 +998,8 @@ async function procesarMensaje(env, mensaje) {
       "/premium - Ver o contratar acceso Premium\\n" +
       "/terms - Consultar condiciones de Premium\\n" +
       "/paysupport - Ayuda con pagos\\n" +
+      "/cancelarpremium - Cancelar próxima renovación\\n" +
+      "/reactivarpremium - Reactivar renovación\\n" +
       "/estadoacceso - Consultar tu acceso\\n" +
       "/miid - Mostrar tu ID de Telegram" +
       "/juegos nombre - Buscar en catálogos públicos"
@@ -1306,7 +1426,8 @@ export default {
     ) {
       const resultado = await telegram(env, "setWebhook", {
         url: `${url.origin}/`,
-        secret_token: env.TELEGRAM_WEBHOOK_SECRET
+        secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+        allowed_updates: ["message", "pre_checkout_query", "subscription"]
       });
 
       return Response.json(resultado);
@@ -1329,6 +1450,8 @@ export default {
       try {
         if (actualizacion.pre_checkout_query) {
           await procesarPreCheckout(env, actualizacion.pre_checkout_query);
+        } else if (actualizacion.subscription) {
+          await procesarActualizacionSuscripcion(env, actualizacion);
         } else if (actualizacion.message) {
           await procesarMensaje(env, actualizacion.message);
         }
