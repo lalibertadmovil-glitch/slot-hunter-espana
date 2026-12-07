@@ -281,7 +281,37 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    if (request.method === "GET" && url.pathname === "/") {
+    
+if (request.method === "GET" && url.pathname === "/bet365-test") {
+  try {
+    const respuesta = await fetch(
+      "https://casino.bet365.es/slots/all",
+      {
+        headers: {
+          "User-Agent": "Mozilla/5.0",
+          "Accept-Language": "es-ES,es;q=0.9"
+        }
+      }
+    );
+
+    const html = await respuesta.text();
+
+    const titulo = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+
+    return Response.json({
+      estado: respuesta.status,
+      caracteres: html.length,
+      titulo: titulo ? titulo[1].trim() : "Sin título",
+      contieneSlots: /slots|tragaperras/i.test(html),
+      contieneJuegos: /gameName|game-name|gameTitle/i.test(html)
+    });
+  } catch (error) {
+    return Response.json({
+      error: error.message
+    }, { status: 500 });
+  }
+}
+
       return new Response("SLOT HUNTER ESPAÑA activo");
     }
 
