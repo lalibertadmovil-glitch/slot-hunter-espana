@@ -578,6 +578,32 @@ async function escanearOperadoresAdicionales(env, forzar = false) {
   return resultados;
 }
 
+
+async function obtenerCatalogoUnificado(env) {
+  const porNombre = new Map();
+  const agregar = (juego, operador, fuente) => {
+    const nombre = String(juego?.nombre || "").trim();
+    const clave = normalizarNombre(nombre);
+    if (!clave) return;
+    if (!porNombre.has(clave)) porNombre.set(clave, { nombre, proveedores: [], operadores: [], rtpsPublicados: [], volatilidad: null, fuentes: [] });
+    const item = porNombre.get(clave);
+    if (juego.proveedor && !item.proveedores.includes(juego.proveedor)) item.proveedores.push(juego.proveedor);
+    if (!item.operadores.includes(operador)) item.operadores.push(operador);
+    if (juego.rtp != null && Number.isFinite(Number(juego.rtp))) {
+      const dato = { operador, valor: Number(juego.rtp), tipo: juego.rtpFuente || "RTP publicado en página del operador" };
+      if (!item.rtpsPublicados.some(x => x.operador === dato.operador && x.valor === dato.valor)) item.rtpsPublicados.push(dato);
+    }
+    if (fuente && !item.fuentes.includes(fuente)) item.fuentes.push(fuente);
+  };
+  const casino = await env.RTP_DB.get(CLAVE_CASINO777, "json");
+  for (const juego of casino?.juegosCatalogo || []) agregar(juego, "Casino777 España", juego.fuente || URL_CASINO777);
+  for (const config of ESCANEOS_ADICIONALES) {
+    const datos = await env.RTP_DB.get("casino:" + config.slug + ":catalogo", "json");
+    for (const juego of datos?.juegos || []) agregar(juego, config.operador, juego.fuente || config.url);
+  }
+  return [...porNombre.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+}
+
 async function procesarMensaje(env, mensaje) {
   if (!mensaje?.text || !mensaje.chat?.id) return;
 
@@ -660,6 +686,30 @@ async function procesarMensaje(env, mensaje) {
     const betway = await env.RTP_DB?.get("casino:betway:catalogo", "json");
     lineas.push("Betway: " + (betway ? betway.totalJuegosPaginaPublica + " títulos con RTP publicado" : "pendiente de primera exploración"));
     await enviarMensaje(env, chatId, "🎰 CATÁLOGOS PÚBLICOS\\n\\n" + lineas.join("\\n") + "\\n\\nLos títulos detectados no garantizan disponibilidad para todas las cuentas. RTP y volatilidad solo se muestran cuando hay una fuente específica.");
+    return;
+  }
+
+
+  if (comando === "/juegos") {
+    const termino = texto.slice("/juegos".length).trim();
+    if (termino.length < 2) {
+      await enviarMensaje(env, chatId, "Escribe al menos dos letras. Ejemplo: /juegos starburst");
+      return;
+    }
+    const catalogo = await obtenerCatalogoUnificado(env);
+    const clave = normalizarNombre(termino);
+    const coincidencias = catalogo.filter(j => normalizarNombre(j.nombre).includes(clave)).slice(0, 12);
+    const lineas = coincidencias.map((j, i) => {
+      const rtp = j.rtpsPublicados.length
+        ? j.rtpsPublicados.map(x => x.operador + ": " + x.valor + "% (publicado)").join("; ")
+        : "RTP no confirmado";
+      return (i + 1) + ". " + j.nombre + "\n   Casinos: " + j.operadores.join(", ") +
+        "\n   Proveedor: " + (j.proveedores.join(", ") || "No confirmado") +
+        "\n   " + rtp;
+    });
+    await enviarMensaje(env, chatId, coincidencias.length
+      ? "🔎 RESULTADOS (" + coincidencias.length + ")\n\n" + lineas.join("\n\n") + "\n\nVolatilidad no confirmada."
+      : "No encontré coincidencias para: " + termino);
     return;
   }
 
@@ -933,6 +983,16 @@ export default {
       return Response.json({
         resultados,
         nota: "Se exploran las páginas públicas de FuegoCasino, PlatinCasino y Betway. Betway solo aporta los títulos que aparecen en su tabla pública de RTP; no es su catálogo completo."
+      });
+    }
+
+    if (request.method === "GET" && url.pathname === "/catalogo-unificado") {
+      const juegos = await obtenerCatalogoUnificado(env);
+      return Response.json({
+        totalJuegosUnicosDetectados: juegos.length,
+        fechaConsulta: new Date().toISOString(),
+        juegos,
+        nota: "Catálogos públicos parciales. La presencia pública no garantiza disponibilidad para todas las cuentas. Los RTP son valores publicados por la fuente indicada, no necesariamente el RTP configurado en cada sesión. Volatilidad no confirmada."
       });
     }
 
