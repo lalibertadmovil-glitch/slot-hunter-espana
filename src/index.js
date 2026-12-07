@@ -22,7 +22,7 @@ const OPERADORES_VERIFICADOS = [
     licenciaSingular: "Máquinas de azar",
     estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
     fuenteLicencia: "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/8pe-espana-plc",
-    catalogosPublicos: ["https://www.fuegocasino.es/destacados", "https://www.platincasino.es/lista-de-juegos"],
+    catalogosPublicos: ["https://www.fuegocasino.es/slots", "https://www.platincasino.es/lista-de-juegos"],
     escaneoAutomatico: true
   },
   {
@@ -411,14 +411,40 @@ async function escanearCasino777(env) {
 
 
 const ESCANEOS_ADICIONALES = [
-  { slug: "fuegocasino", operador: "FuegoCasino España", url: "https://www.fuegocasino.es/destacados", parser: "tarjetas" },
+  { slug: "fuegocasino", operador: "FuegoCasino España", url: "https://www.fuegocasino.es/slots", parser: "juega" },
   { slug: "platincasino", operador: "PlatinCasino España", url: "https://www.platincasino.es/lista-de-juegos", parser: "resenas" }
 ];
 
 function extraerCatalogoAdicional(html, config) {
   const resultados = [];
   const vistos = new Set();
-  if (config.parser === "resenas") {
+  if (config.parser === "juega") {
+    const regex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let m;
+    while ((m = regex.exec(html)) !== null) {
+      const texto = limpiarTextoHTML(m[2]);
+      const titulo = texto.match(/^Juega\s+(.+)$/i);
+      if (!titulo) continue;
+      const nombre = titulo[1].trim();
+      if (nombre.length < 3 || nombre.length > 90) continue;
+      const clave = normalizarNombre(nombre);
+      if (!clave || vistos.has(clave)) continue;
+      vistos.add(clave);
+      let urlJuego = null;
+      try { urlJuego = new URL(m[1], config.url).href; } catch (_) {}
+      resultados.push({
+        nombre: nombre,
+        proveedor: null,
+        urlJuego: urlJuego,
+        operador: config.operador,
+        fuente: config.url,
+        fechaDeteccion: new Date().toISOString(),
+        rtp: null,
+        volatilidad: null,
+        estado: "ejemplo_destacado_en_pagina_publica_no_catalogo_completo"
+      });
+    }
+  } else if (config.parser === "resenas") {
     const regex = /<h[3-6]\b[^>]*>([\s\S]*?)<\/h[3-6]>([\s\S]{0,260})/gi;
     let m;
     while ((m = regex.exec(html)) !== null) {
@@ -491,7 +517,7 @@ async function escanearOperadorAdicional(env, config) {
     operador: config.operador, url: config.url, estadoHTTP: respuesta.status,
     fechaRevision: new Date().toISOString(), totalJuegosPaginaPublica: juegos.length,
     nuevasAltas: nuevos.length, cambiosProveedor: cambiosProveedor.length, juegos: juegos,
-    nota: "Títulos encontrados en página pública. No garantiza acceso para todas las cuentas. El RTP solo se incluye cuando aparece en la ficha pública de reseña; no equivale necesariamente al RTP configurado en la sesión de juego. Volatilidad no confirmada."
+    nota: config.parser === "juega" ? "Solo se extraen ejemplos destacados enlazados en el contenido editorial estático. La cuadrícula del catálogo se carga dinámicamente y no se ha podido leer completa; estos resultados no representan todo el catálogo. Disponibilidad por cuenta no confirmada." : "Títulos encontrados en la página pública de reseñas. No garantiza acceso para todas las cuentas. El RTP mostrado es el publicado en esa reseña y no equivale necesariamente al RTP configurado en la sesión de juego. Volatilidad no confirmada."
   };
   await env.RTP_DB.put(clave, JSON.stringify(resultado));
   if (anterior && (nuevos.length || cambiosProveedor.length)) {
