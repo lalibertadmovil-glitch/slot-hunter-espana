@@ -536,21 +536,28 @@ async function escanearOperadorAdicional(env, config) {
     const previo = previos.get(normalizarNombre(j.nombre));
     return previo && previo.proveedor && j.proveedor && previo.proveedor !== j.proveedor;
   });
+  const cambiosRtp = juegos.filter(j => {
+    const previo = previos.get(normalizarNombre(j.nombre));
+    return previo && previo.rtp != null && j.rtp != null && Number(previo.rtp) !== Number(j.rtp);
+  });
   const resultado = {
     operador: config.operador, url: config.url, estadoHTTP: respuesta.status,
     fechaRevision: new Date().toISOString(), totalJuegosPaginaPublica: juegos.length,
-    nuevasAltas: nuevos.length, cambiosProveedor: cambiosProveedor.length, juegos: juegos,
+    nuevasAltas: nuevos.length, cambiosProveedor: cambiosProveedor.length,
+    cambiosRtp: cambiosRtp.length, juegos: juegos,
     nota: config.parser === "juega" ? "Solo se extraen ejemplos destacados enlazados en el contenido editorial estático. La cuadrícula del catálogo se carga dinámicamente y no se ha podido leer completa; estos resultados no representan todo el catálogo. Disponibilidad por cuenta no confirmada." : config.parser === "betwayRtp" ? "Se extraen únicamente títulos y RTP teóricos que aparecen juntos en la tabla pública de Betway España. No representa el catálogo completo ni garantiza disponibilidad para todas las cuentas. Volatilidad no confirmada." : "Títulos encontrados en la página pública de reseñas. No garantiza acceso para todas las cuentas. El RTP mostrado es el publicado en esa reseña y no equivale necesariamente al RTP configurado en la sesión de juego. Volatilidad no confirmada."
   };
   await env.RTP_DB.put(clave, JSON.stringify(resultado));
-  if (anterior && (nuevos.length || cambiosProveedor.length)) {
+  if (anterior && (nuevos.length || cambiosProveedor.length || cambiosRtp.length)) {
     const detalle = [
       ...nuevos.slice(0, 8).map(j => "🆕 " + j.nombre + (j.proveedor ? " — " + j.proveedor : "")),
-      ...cambiosProveedor.slice(0, 5).map(j => "🔄 " + j.nombre + ": " + (previos.get(normalizarNombre(j.nombre))?.proveedor || "sin dato") + " → " + j.proveedor)
+      ...cambiosProveedor.slice(0, 5).map(j => "🔄 " + j.nombre + ": " + (previos.get(normalizarNombre(j.nombre))?.proveedor || "sin dato") + " → " + j.proveedor),
+      ...cambiosRtp.slice(0, 8).map(j => "📊 " + j.nombre + ": RTP " + previos.get(normalizarNombre(j.nombre)).rtp + "% → " + j.rtp + "%")
     ];
     await enviarAlertas(env,
       "🎰 SLOT HUNTER ESPAÑA — " + config.operador + "\n\nNuevas altas: " + nuevos.length +
-      "\nCambios de proveedor: " + cambiosProveedor.length + "\n\n" + detalle.join("\n") +
+      "\nCambios de proveedor: " + cambiosProveedor.length +
+      "\nCambios de RTP publicado: " + cambiosRtp.length + "\n\n" + detalle.join("\n") +
       "\n\nFuente: " + config.url
     );
   }
@@ -648,7 +655,8 @@ async function procesarMensaje(env, mensaje) {
       "/alertas - Estado de alertas\n" +
       "/operadores - Operadores verificados en DGOJ\n" +
       "/kvtest - Comprobar almacenamiento\n" +
-      "/casino777 - Catálogo público detectado"
+      "/casino777 - Catálogo público detectado\\n" +
+      "/juegos nombre - Buscar en catálogos públicos"
     );
     return;
   }
