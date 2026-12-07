@@ -600,6 +600,19 @@ async function procesarMensaje(env, mensaje) {
     return;
   }
 
+  if (comando === "/catalogos") {
+    const lineas = [];
+    const casino = await env.RTP_DB?.get(CLAVE_CASINO777, "json");
+    lineas.push("Casino777: " + (casino ? casino.totalJuegosCatalogoPublico + " títulos detectados" : "sin exploración guardada"));
+    for (const config of ESCANEOS_ADICIONALES) {
+      const resultado = await env.RTP_DB?.get("casino:" + config.slug + ":catalogo", "json");
+      lineas.push(config.operador + ": " + (resultado ? resultado.totalJuegosPaginaPublica + " títulos detectados" : "pendiente de primera exploración"));
+    }
+    lineas.push("Betway: pendiente de validar una página pública de listado de títulos.");
+    await enviarMensaje(env, chatId, "🎰 CATÁLOGOS PÚBLICOS\\n\\n" + lineas.join("\\n") + "\\n\\nLos títulos detectados no garantizan disponibilidad para todas las cuentas. RTP y volatilidad solo se muestran cuando hay una fuente específica.");
+    return;
+  }
+
   if (comando === "/operadores") {
     const lista = OPERADORES_VERIFICADOS.map((operador, i) =>
       `${i + 1}. ${operador.nombre}\n   Titular: ${operador.razonSocial}\n   Licencia singular: ${operador.licenciaSingular}\n   Catálogo rastreado automáticamente: ${operador.escaneoAutomatico ? "Sí" : "No"}\n   Catálogo público: ${(operador.catalogoPublico ? [operador.catalogoPublico] : (operador.catalogosPublicos || [])).join(", ") || "Pendiente"}\n   Ficha DGOJ: ${operador.fuenteLicencia}`
