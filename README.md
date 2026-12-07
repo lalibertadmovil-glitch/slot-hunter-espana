@@ -2,24 +2,28 @@
 
 Bot de Telegram desplegado en Cloudflare Workers.
 
-## Estado real de esta versión
+## Funciones implementadas
 
 - Webhook de Telegram con validación de `TELEGRAM_WEBHOOK_SECRET`.
 - Almacenamiento persistente mediante Cloudflare KV (`RTP_DB`).
 - Importación por tandas del catálogo internacional de tragamonedas de ToolsGambling (atribución CC BY 4.0).
 - Consulta paginada del catálogo mediante `/catalogo`.
-- Lectura del catálogo público de tragamonedas de Casino777 España.
-- Registro de chats para avisos y notificación de nuevas altas detectadas en Casino777.
+- Registro de chats para avisos.
+- Lectura del catálogo público de Casino777 España.
+- Cruce de los títulos publicados por Casino777 con el catálogo internacional importado.
+- Avisos de nuevas altas y cambios de proveedor detectados en el catálogo público de Casino777.
+- Registro de operadores con licencia singular de «Máquinas de azar» verificada en ficha oficial DGOJ: Casino777 (Digital Distribution Management Ibérica, S.A.), FuegoCasino/PlatinCasino (8PE España, PLC) y Betway (Betway Spain, S.A.).
 - Ejecución programada cada cinco minutos; la importación avanza por tandas y, una vez completada, Casino777 se revisa como máximo cada seis horas.
 
-## Lo que todavía NO hace
+## Alcance y límites importantes
 
-- No verifica la disponibilidad de los 6.318 juegos en todos los casinos españoles.
-- No consulta ni mantiene automáticamente el registro de licencias de la DGOJ.
-- No extrae todavía el RTP configurado por cada casino ni confirma volatilidades.
-- No genera predicciones, señales de pago ni recomendaciones de apuesta.
+Solo Casino777 tiene actualmente un escaneo automático de catálogo. FuegoCasino/PlatinCasino y Betway están incluidos en el registro de operadores con licencia verificada, pero sus catálogos todavía no se rastrean.
 
-Una coincidencia con un catálogo internacional no demuestra que un juego esté disponible en España. La presencia en una página pública del operador es evidencia de publicación en ese catálogo, pero no garantiza disponibilidad para todas las cuentas o territorios.
+El registro de operadores es parcial: no representa a todos los operadores con licencia de tragamonedas en España. La DGOJ exige la licencia singular correspondiente al tipo de juego; tener una licencia de casino genérica o aparecer en el registro de operadores no basta para afirmar que un operador puede ofrecer tragamonedas.
+
+Una coincidencia con el catálogo internacional no demuestra disponibilidad en España. La presencia de un título en la página pública de Casino777 es evidencia de publicación en ese catálogo, pero no garantiza disponibilidad para todas las cuentas o territorios.
+
+El RTP de ToolsGambling es un dato de una fuente internacional y no necesariamente el RTP configurado por un casino. El Worker no extrae todavía el RTP configurado por operador ni confirma volatilidades. No genera predicciones, señales de pago ni recomendaciones de apuesta.
 
 ## Comandos de Telegram
 
@@ -31,14 +35,16 @@ Una coincidencia con un catálogo internacional no demuestra que un juego esté 
 - `/catalogo [página]` — catálogo internacional, 20 juegos por página.
 - `/importacion` — progreso de la importación.
 - `/alertas` — estado del registro de avisos.
+- `/operadores` — operadores incluidos en el registro de licencias verificadas.
 - `/kvtest` — comprobar KV.
-- `/casino777` — últimos títulos guardados de Casino777.
+- `/casino777` — títulos detectados en el catálogo público de Casino777.
 
 ## Rutas HTTP de diagnóstico
 
 - `/` — comprobación básica del Worker.
 - `/kv-test` — comprobar el binding KV.
 - `/importacion-estado` — progreso de la importación.
+- `/operadores-estado` — registro parcial de operadores verificados.
 - `/casino777-escanear` — ejecutar una lectura del catálogo público de Casino777.
 - `/casino777-resultados` — consultar el último resultado guardado.
 
@@ -56,7 +62,7 @@ Después de configurar los secretos y el binding, despliega el Worker y abre `/s
 ## Fuentes y responsabilidad
 
 - ToolsGambling: catálogo internacional, con atribución CC BY 4.0.
+- DGOJ: fichas oficiales de operadores y licencias singulares.
 - Casino777 España: página pública de tragamonedas consultada por el Worker.
-- DGOJ: el registro oficial de operadores y licencias deberá utilizarse para verificar qué operadores pueden ofrecer tragamonedas en España antes de ampliar el rastreo.
 
 El RTP es una media teórica a largo plazo y no predice el resultado de una partida individual. Los resultados pasados no permiten saber cuándo pagará una tragamonedas. No se deben presentar datos ausentes o no verificados como confirmados.
