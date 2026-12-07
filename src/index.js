@@ -157,8 +157,8 @@ async function importarSiguienteTanda(env) {
 }
 
 async function obtenerEstado(env) {
-  if (!env.RTP_DB) return null;
-
+  if (!env.RTP_DB) throw new Error("Falta el binding RTP_DB");
+console.log("KV RTP_DB conectado");
   return await env.RTP_DB.get(CLAVE_ESTADO, "json");
 }
 
