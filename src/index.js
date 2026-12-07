@@ -15,7 +15,10 @@ async function telegram(env, method, data) {
     }
   );
 
-  const result = await response.json();
+  const texto = await respuesta.text();
+return new Response(texto, {
+  headers: { "Content-Type": "text/plain; charset=utf-8" }
+});
 
   if (!result.ok) {
     throw new Error(result.description || "Error de Telegram");
