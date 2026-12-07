@@ -508,10 +508,17 @@ async function escanearOperadorAdicional(env, config) {
   return resultado;
 }
 
-async function escanearOperadoresAdicionales(env) {
+async function escanearOperadoresAdicionales(env, forzar = false) {
   const resultados = [];
   for (const config of ESCANEOS_ADICIONALES) {
     try {
+      const clave = "casino:" + config.slug + ":catalogo";
+      const anterior = await env.RTP_DB.get(clave, "json");
+      const ultima = anterior?.fechaRevision ? new Date(anterior.fechaRevision).getTime() : 0;
+      if (!forzar && Date.now() - ultima < INTERVALO_ESCANEO) {
+        resultados.push({ operador: config.operador, estado: "omitido_por_intervalo", ultimaRevision: anterior.fechaRevision, juegos: anterior.totalJuegosPaginaPublica || 0 });
+        continue;
+      }
       const r = await escanearOperadorAdicional(env, config);
       resultados.push({ operador: r.operador, estado: "correcto", juegos: r.totalJuegosPaginaPublica, nuevasAltas: r.nuevasAltas });
     } catch (error) {
@@ -859,7 +866,7 @@ export default {
       url.pathname === "/operadores-escanear"
     ) {
       if (!env.RTP_DB) return Response.json({ error: "KV RTP_DB no está configurado" }, { status: 500 });
-      const resultados = await escanearOperadoresAdicionales(env);
+      const resultados = await escanearOperadoresAdicionales(env, true);
       return Response.json({
         resultados,
         nota: "FuegoCasino y PlatinCasino se exploran por separado. Betway queda pendiente: no se ha validado una página pública de listado de títulos."
