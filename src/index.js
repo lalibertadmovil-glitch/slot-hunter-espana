@@ -46,8 +46,9 @@ const PRECIO_PREMIUM_STARS = 100;
 const PERIODO_PREMIUM_SEGUNDOS = 2592000;
 const DURACION_PRUEBA_MS = 24 * 60 * 60 * 1000;
 async function obtenerAcceso(env, userId) {
-  const id = String(userId);
-  if (env.ADMIN_CHAT_ID && id === String(env.ADMIN_CHAT_ID)) return { tipo: "admin", activo: true };
+  const id = String(userId ?? "").trim();
+  const adminId = String(env.ADMIN_CHAT_ID ?? "").trim();
+  if (adminId && id === adminId) return { tipo: "admin", activo: true };
   const registro = await env.RTP_DB?.get("premium:usuario:" + id, "json");
   if (registro?.expiraEn && registro.expiraEn > Date.now()) return { tipo: "premium", activo: true, expiraEn: registro.expiraEn };
   const prueba = await env.RTP_DB?.get("premium:prueba:" + id, "json");
@@ -698,7 +699,7 @@ async function procesarMensaje(env, mensaje) {
     if (comando === "/estadoacceso") {
       const detalle = acceso.activo
         ? (acceso.tipo === "admin" ? "Acceso de administrador activo." : (acceso.tipo === "prueba" ? "Prueba gratuita activa hasta " : "Premium activo hasta ") + new Date(acceso.expiraEn).toISOString())
-        : "Tu acceso gratuito ha terminado. Premium cuesta 100 Stars cada 30 días.";
+        : "Tu acceso gratuito ha terminado. Premium cuesta 100 Stars cada 30 días.\\n\\nComprobación técnica: variable ADMIN_CHAT_ID " + (String(env.ADMIN_CHAT_ID ?? "").trim() ? "detectada, pero no coincide con el usuario." : "no detectada en este entorno.");
       await enviarMensaje(env, chatId, "🎰 ESTADO DE ACCESO\n\n" + detalle);
       return;
     }
