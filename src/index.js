@@ -275,35 +275,46 @@ export default {
       return new Response("SLOT HUNTER ESPAÑA activo");
     }
 
-    // PRUEBA DE ACCESO AL CATÁLOGO DE BET365
+
     if (request.method === "GET" && url.pathname === "/bet365-test") {
       try {
         const respuesta = await fetch(
-          "https://casino.bet365.es/all-games/AllSlots",
-          {
-            headers: {
-              "User-Agent": "Mozilla/5.0",
-              "Accept-Language": "es-ES,es;q=0.9"
-            }
-          }
+          "https://toolsgambling.com/api/rtp/list?game_type=slot&limit=5&sort=name"
         );
 
-        const html = await respuesta.text();
-        const titulo = html.match(
-          /<title[^>]*>([\s\S]*?)<\/title>/i
-        );
+        const datos = await respuesta.json();
+
+        if (!respuesta.ok) {
+          return Response.json({
+            estado: respuesta.status,
+            error: datos
+          });
+        }
+
+        const juegos = Array.isArray(datos.items)
+          ? datos.items
+          : [];
 
         return Response.json({
           estado: respuesta.status,
-          caracteres: html.length,
-          titulo: titulo ? titulo[1].trim() : "Sin título",
-          contieneSlots: /slots|tragaperras/i.test(html),
-          contieneJuegos: /gameName|game-name|gameTitle/i.test(html)
+          total: datos.meta?.filtered ?? datos.meta?.total ?? null,
+          juegosRecibidos: juegos.length,
+          muestra: juegos.map(juego => ({
+            nombre: juego.canonical_name,
+            proveedor: juego.provider_display,
+            rtp: juego.stated_rtp,
+            variantes: juego.rtp_variants,
+            fuente: juego.source_url
+          })),
+          atribucion: "Datos de ToolsGambling, licencia CC BY 4.0"
         });
       } catch (error) {
-        return Response.json(
-          { error: error.message },
-          { status: 500 }
+        return Response.json({
+          error: error.message
+        }, { status: 500 });
+      }
+    }
+
         );
       }
     }
