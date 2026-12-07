@@ -107,10 +107,7 @@ async function importarSiguienteTanda(env) {
   }
 
   const datos = await respuesta.json();
-
-  const juegos = Array.isArray(datos.items)
-    ? datos.items
-    : [];
+  const juegos = Array.isArray(datos.items) ? datos.items : [];
 
   const totalFuente =
     Number(datos.meta?.filtered ?? anterior?.totalFuente ?? 0);
@@ -159,7 +156,6 @@ async function importarSiguienteTanda(env) {
   );
 
   console.log("Importación:", estado);
-
   return estado;
 }
 
@@ -192,7 +188,9 @@ async function escanearCasino777(env) {
   const estado = await obtenerEstado(env);
 
   if (!estado || !estado.completado) {
-    throw new Error("El catálogo internacional todavía no está completo");
+    throw new Error(
+      "El catálogo internacional todavía no está completo"
+    );
   }
 
   const respuesta = await fetch(URL_CASINO777, {
@@ -203,7 +201,9 @@ async function escanearCasino777(env) {
   });
 
   if (!respuesta.ok) {
-    throw new Error(`Casino777 respondió HTTP ${respuesta.status}`);
+    throw new Error(
+      `Casino777 respondió HTTP ${respuesta.status}`
+    );
   }
 
   const html = await respuesta.text();
@@ -212,7 +212,6 @@ async function escanearCasino777(env) {
   const coincidencias = [];
   let juegosRevisados = 0;
 
-  // Leer las tandas secuencialmente para reducir la carga del Worker.
   for (
     let offset = 0;
     offset < Number(estado.siguienteOffset || 0);
@@ -279,13 +278,11 @@ async function escanearCasino777(env) {
       "Coincidencia textual en el HTML. No confirma por sí sola disponibilidad para jugar."
   };
 
-  // Guardar primero los resultados.
   await env.RTP_DB.put(
     CLAVE_CASINO777,
     JSON.stringify(resultado)
   );
 
-  // No enviar un aviso masivo en la primera exploración.
   if (anterior && nuevas.length > 0) {
     const muestra = nuevas
       .slice(0, 10)
@@ -706,14 +703,12 @@ export default {
       try {
         const estado = await obtenerEstado(env);
 
-        // Continuar importando si todavía no está completo.
         if (!estado?.completado) {
           const resultado = await importarSiguienteTanda(env);
           console.log("Importación automática:", resultado);
           return;
         }
 
-        // Una exploración de Casino777 cada seis horas.
         const anterior = await env.RTP_DB.get(
           CLAVE_CASINO777,
           "json"
@@ -725,6 +720,7 @@ export default {
 
         if (Date.now() - ultimaFecha >= INTERVALO_ESCANEO) {
           const resultado = await escanearCasino777(env);
+
           console.log("Exploración Casino777:", {
             juegosRevisados: resultado.juegosRevisados,
             coincidencias: resultado.totalCoincidencias,
