@@ -482,7 +482,7 @@ async function procesarMensaje(env, mensaje) {
 
   if (comando === "/operadores") {
     const lista = OPERADORES_VERIFICADOS.map((operador, i) =>
-      `${i + 1}. ${operador.nombre}\n   Titular: ${operador.razonSocial}\n   Licencia singular: ${operador.licenciaSingular}\n   Catálogo rastreado: ${operador.escaneoAutomatico ? "Sí" : "No"}\n   Ficha DGOJ: ${operador.fuenteLicencia}`
+      `${i + 1}. ${operador.nombre}\n   Titular: ${operador.razonSocial}\n   Licencia singular: ${operador.licenciaSingular}\n   Catálogo rastreado automáticamente: ${operador.escaneoAutomatico ? "Sí" : "No"}\n   Catálogo público: ${(operador.catalogoPublico ? [operador.catalogoPublico] : (operador.catalogosPublicos || [])).join(", ") || "Pendiente"}\n   Ficha DGOJ: ${operador.fuenteLicencia}`
     ).join("\n\n");
     await enviarMensaje(
       env,
