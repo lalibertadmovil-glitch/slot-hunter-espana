@@ -3,6 +3,9 @@ import { extractText } from "unpdf";
 
 const TELEGRAM_API = "https://api.telegram.org";
 const FUENTE_BET365 = "https://www.bet365.es/#/HO/";
+const FUENTE_TOOLSGAMBLING =
+  "https://toolsgambling.com/api/rtp/list?game_type=slot&limit=5&sort=name";
+
 const CATALOGO = [];
 
 async function telegram(env, method, data) {
@@ -15,12 +18,9 @@ async function telegram(env, method, data) {
     }
   );
 
-  const texto = await respuesta.text();
-return new Response(texto, {
-  headers: { "Content-Type": "text/plain; charset=utf-8" }
-});
+  const result = await response.json();
 
-  if (!result.ok) {
+  if (!response.ok || !result.ok) {
     throw new Error(result.description || "Error de Telegram");
   }
 
@@ -48,6 +48,7 @@ async function comprobarFuenteRTP(env) {
   }
 
   const html = await pagina.text();
+
   const coincidencias = [
     ...html.matchAll(/https?:\/\/[^"' ]+\.pdf[^"' ]*/gi)
   ];
@@ -278,14 +279,32 @@ export default {
       return new Response("SLOT HUNTER ESPAÑA activo");
     }
 
-
-    if (request.method === "GET" && url.pathname === "/bet365-test") {
+    if (
+      request.method === "GET" &&
+      url.pathname === "/bet365-test"
+    ) {
       try {
-        const respuesta = await fetch(
-          "https://toolsgambling.com/api/rtp/list?game_type=slot&limit=5&sort=name"
-        );
+        const respuesta = await fetch(FUENTE_TOOLSGAMBLING, {
+          headers: {
+            "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0"
+          }
+        });
 
-        const datos = await respuesta.json();
+        const texto = await respuesta.text();
+
+        let datos;
+
+        try {
+          datos = JSON.parse(texto);
+        } catch {
+          return Response.json({
+            estado: respuesta.status,
+            tipoContenido: respuesta.headers.get("content-type"),
+            error: "La fuente no devolvió JSON válido",
+            muestra: texto.slice(0, 500)
+          });
+        }
 
         if (!respuesta.ok) {
           return Response.json({
@@ -318,7 +337,6 @@ export default {
       }
     }
 
-        
     if (request.method === "GET" && url.pathname === "/kv-test") {
       if (!env.RTP_DB) {
         return new Response("KV no configurado", { status: 500 });
