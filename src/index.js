@@ -5,6 +5,7 @@ const FUENTE_TOOLSGAMBLING =
 
 const TAMANO_TANDA = 100;
 const CLAVE_ESTADO = "catalogo:tools:estado";
+const CLAVE_CHATS_ALERTAS = "alertas:chats";
 
 async function telegram(env, method, data) {
   const response = await fetch(
@@ -32,6 +33,30 @@ async function enviarMensaje(env, chatId, texto) {
   });
 }
 
+// Registra el chat para futuras alertas.
+async function registrarChatAlertas(env, chatId) {
+  if (!env.RTP_DB) {
+    throw new Error("KV RTP_DB no está configurado");
+  }
+
+  const chats =
+    await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json") || [];
+
+  const lista = Array.isArray(chats) ? chats : [];
+  const id = String(chatId);
+
+  if (!lista.includes(id)) {
+    lista.push(id);
+
+    await env.RTP_DB.put(
+      CLAVE_CHATS_ALERTAS,
+      JSON.stringify(lista)
+    );
+  }
+
+  return lista.length;
+}
+
 // Importa una sola tanda y conserva el progreso en KV.
 async function importarSiguienteTanda(env) {
   if (!env.RTP_DB) {
@@ -48,8 +73,6 @@ async function importarSiguienteTanda(env) {
     };
   }
 
-  // Continúa desde la posición guardada.
-  // Si ya existen las primeras 400, continúa desde 400.
   const offset = Number(anterior?.siguienteOffset ?? 0);
 
   const respuesta = await fetch(
@@ -103,7 +126,7 @@ async function importarSiguienteTanda(env) {
     return estadoFinal;
   }
 
-  // No se borran las tandas anteriores.
+  // Conserva las tandas anteriores.
   await env.RTP_DB.put(
     `catalogo:tools:${offset}`,
     JSON.stringify(juegos)
@@ -147,12 +170,26 @@ async function procesarMensaje(env, mensaje) {
   const comando = texto.split(/\s+/)[0].toLowerCase();
 
   if (comando === "/start") {
+    let aviso = "";
+
+    try {
+      await registrarChatAlertas(env, chatId);
+      aviso =
+        "\n\n✅ Tu chat está registrado para futuras alertas.";
+    } catch (error) {
+      console.error("Error registrando chat:", error);
+      aviso =
+        "\n\n⚠️ No se pudo registrar el chat. Comprueba el KV.";
+    }
+
     await enviarMensaje(
       env,
       chatId,
       "🎰 SLOT HUNTER ESPAÑA\n\n" +
+      "Bot de consulta de tragamonedas.\n\n" +
       "Comandos disponibles:\n" +
-      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/kvtest"
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/alertas\n/kvtest" +
+      aviso
     );
     return;
   }
@@ -161,13 +198,14 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(
       env,
       chatId,
-      "COMANDOS\n\n" +
+      "🎰 COMANDOS\n\n" +
       "/estado - Estado del bot\n" +
       "/criterios - Información sobre RTP\n" +
       "/rtp - Información RTP guardada\n" +
       "/catalogo - Ver juegos importados\n" +
       "/catalogo 2 - Ver otra página\n" +
       "/importacion - Progreso de importación\n" +
+      "/alertas - Estado del registro de alertas\n" +
       "/kvtest - Comprobar almacenamiento"
     );
     return;
@@ -186,9 +224,35 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(
       env,
       chatId,
+      "📊 CRITERIOS RTP\n\n" +
       "El RTP es un porcentaje teórico a largo plazo. " +
       "No permite predecir cuándo pagará una máquina. " +
-      "Cada partida tiene un resultado independiente."
+      "Cada partida tiene un resultado independiente.\n\n" +
+      "El umbral previsto para destacar juegos será del 96,5 % " +
+      "cuando sus datos estén verificados."
+    );
+    return;
+  }
+
+  if (comando === "/alertas") {
+    if (!env.RTP_DB) {
+      await enviarMensaje(env, chatId, "KV no está configurado.");
+      return;
+    }
+
+    const chats =
+      await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json") || [];
+
+    const registrado =
+      Array.isArray(chats) &&
+      chats.includes(String(chatId));
+
+    await enviarMensaje(
+      env,
+      chatId,
+      registrado
+        ? "✅ Tu chat está registrado para futuras alertas.\n\nLas comprobaciones y notificaciones automáticas todavía están pendientes de configurar."
+        : "Tu chat todavía no está registrado. Envía /start para registrarlo."
     );
     return;
   }
@@ -260,7 +324,11 @@ async function procesarMensaje(env, mensaje) {
       1;
 
     if (!Number.isInteger(numero) || numero < 1) {
-      await enviarMensaje(env, chatId, "Usa /catalogo 1, /catalogo 2, etc.");
+      await enviarMensaje(
+        env,
+        chatId,
+        "Usa /catalogo 1, /catalogo 2, etc."
+      );
       return;
     }
 
@@ -270,7 +338,11 @@ async function procesarMensaje(env, mensaje) {
     const fin = Math.min(inicio + 20, total);
 
     if (inicio >= total) {
-      await enviarMensaje(env, chatId, "No hay más juegos en esa página.");
+      await enviarMensaje(
+        env,
+        chatId,
+        "No hay más juegos en esa página."
+      );
       return;
     }
 
@@ -278,27 +350,39 @@ async function procesarMensaje(env, mensaje) {
     const lineas = [];
 
     for (let i = inicio; i < fin; i++) {
-      const offset = Math.floor(i / TAMANO_TANDA) * TAMANO_TANDA;
+      const offset =
+        Math.floor(i / TAMANO_TANDA) * TAMANO_TANDA;
 
       if (!cache.has(offset)) {
         const lote = await env.RTP_DB.get(
           `catalogo:tools:${offset}`,
           "json"
         );
-        cache.set(offset, Array.isArray(lote) ? lote : []);
+
+        cache.set(
+          offset,
+          Array.isArray(lote) ? lote : []
+        );
       }
 
       const lote = cache.get(offset);
       const juego = lote[i - offset];
 
       if (juego) {
-        const nombre = juego.canonical_name || "Nombre no disponible";
-        const proveedor = juego.provider_display || "Proveedor desconocido";
-        const rtp = juego.stated_rtp != null
-          ? ` | RTP: ${juego.stated_rtp}`
-          : "";
+        const nombre =
+          juego.canonical_name || "Nombre no disponible";
 
-        lineas.push(`${i + 1}. ${nombre}\n   ${proveedor}${rtp}`);
+        const proveedor =
+          juego.provider_display || "Proveedor desconocido";
+
+        const rtp =
+          juego.stated_rtp != null
+            ? ` | RTP: ${juego.stated_rtp}`
+            : "";
+
+        lineas.push(
+          `${i + 1}. ${nombre}\n   ${proveedor}${rtp}`
+        );
       }
     }
 
@@ -306,7 +390,7 @@ async function procesarMensaje(env, mensaje) {
       await enviarMensaje(
         env,
         chatId,
-        "Esa página todavía no está importada. La importación continúa automáticamente."
+        "Esa página todavía no está importada."
       );
       return;
     }
@@ -343,7 +427,9 @@ export default {
       const estado = await obtenerEstado(env);
 
       return Response.json(
-        estado || { mensaje: "Todavía no hay importación registrada." }
+        estado || {
+          mensaje: "Todavía no hay importación registrada."
+        }
       );
     }
 
@@ -389,7 +475,10 @@ export default {
       url.pathname === "/kv-test"
     ) {
       if (!env.RTP_DB) {
-        return new Response("KV no configurado", { status: 500 });
+        return new Response(
+          "KV no configurado",
+          { status: 500 }
+        );
       }
 
       await env.RTP_DB.put("test", "ok");
@@ -401,7 +490,10 @@ export default {
       );
     }
 
-    if (request.method === "GET" && url.pathname === "/setup") {
+    if (
+      request.method === "GET" &&
+      url.pathname === "/setup"
+    ) {
       const resultado = await telegram(env, "setWebhook", {
         url: `${url.origin}/`,
         secret_token: env.TELEGRAM_WEBHOOK_SECRET
@@ -410,13 +502,18 @@ export default {
       return Response.json(resultado);
     }
 
-    if (request.method === "POST" && url.pathname === "/") {
+    if (
+      request.method === "POST" &&
+      url.pathname === "/"
+    ) {
       const secreto = request.headers.get(
         "X-Telegram-Bot-Api-Secret-Token"
       );
 
       if (secreto !== env.TELEGRAM_WEBHOOK_SECRET) {
-        return new Response("No autorizado", { status: 401 });
+        return new Response("No autorizado", {
+          status: 401
+        });
       }
 
       const actualizacion = await request.json();
@@ -438,15 +535,21 @@ export default {
       return new Response("OK");
     }
 
-    return new Response("No encontrado", { status: 404 });
+    return new Response("No encontrado", {
+      status: 404
+    });
   },
 
-  // Cloudflare ejecuta una tanda por cada activación programada.
+  // Conserva la importación programada existente.
   async scheduled(controller, env, ctx) {
     ctx.waitUntil(
       importarSiguienteTanda(env)
-        .then(resultado => console.log("Importación automática:", resultado))
-        .catch(error => console.error("Error de importación:", error))
+        .then(resultado =>
+          console.log("Importación automática:", resultado)
+        )
+        .catch(error =>
+          console.error("Error de importación:", error)
+        )
     );
   }
 };
