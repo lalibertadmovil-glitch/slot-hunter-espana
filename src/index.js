@@ -804,7 +804,7 @@ async function procesarMensaje(env, mensaje) {
   }
   if (env.ADMIN_CHAT_ID && String(userId) !== String(env.ADMIN_CHAT_ID)) {
     const acceso = await obtenerAcceso(env, userId);
-    if (!acceso.activo && !["/ayuda", "/start"].includes(comando)) {
+    if (!acceso.activo && !["/ayuda", "/start", "/terms", "/paysupport"].includes(comando)) {
       await enviarMensaje(env, chatId, "⏳ Tu prueba gratuita de 24 horas ha terminado. Usa /premium para contratar el acceso mensual.");
       return;
     }
@@ -834,6 +834,31 @@ async function procesarMensaje(env, mensaje) {
     return;
   }
 
+  if (comando === "/terms") {
+    await enviarMensaje(env, chatId,
+      "📄 CONDICIONES DE SLOT HOT ESPAÑA PREMIUM\n\n" +
+      "1. Servicio: Premium ofrece funciones informativas del bot, catálogos públicos y avisos sobre cambios detectados.\n\n" +
+      "2. Prueba: prueba gratuita de 24 horas por cuenta de Telegram. No implica ningún cobro.\n\n" +
+      "3. Precio: 100 Telegram Stars (XTR) por periodo de 30 días. El precio se muestra antes de confirmar el pago.\n\n" +
+      "4. Renovación: se renueva automáticamente cada 30 días hasta que se cancele. Para evitar el siguiente cobro, cancela desde la gestión de suscripciones de Telegram o solicita ayuda en @slothotespana.\n\n" +
+      "5. Pagos y reembolsos: para problemas con cobros, renovaciones, cancelaciones o reembolsos, contacta con @slothotespana. Las solicitudes se revisarán conforme a las normas de Telegram y la legislación aplicable.\n\n" +
+      "6. Juego responsable: el RTP es una media teórica a largo plazo y no predice resultados ni garantiza premios. Cada partida tiene un resultado independiente. El bot no ofrece señales de ganancias ni asesoramiento para apostar.\n\n" +
+      "7. Catálogos: las fuentes públicas pueden ser parciales o cambiar. La presencia de un juego no garantiza que esté disponible para todas las cuentas.\n\n" +
+      "Soporte: @slothotespana. Usa /paysupport para ayuda con pagos."
+    );
+    return;
+  }
+
+  if (comando === "/paysupport") {
+    await enviarMensaje(env, chatId,
+      "💳 AYUDA CON PAGOS\n\n" +
+      "Para consultas sobre cobros, renovaciones, cancelaciones o reembolsos de Premium, contacta con @slothotespana.\n\n" +
+      "Incluye la fecha del pago y una breve descripción del problema. No compartas contraseñas ni códigos de acceso.\n\n" +
+      "Condiciones: /terms"
+    );
+    return;
+  }
+
   if (comando === "/ayuda") {
     await enviarMensaje(
       env,
@@ -853,6 +878,8 @@ async function procesarMensaje(env, mensaje) {
       "/juegos nombre - Buscar un juego en los catálogos\n" +
       "/probaralerta - Enviar un aviso de prueba a este chat\\n" +
       "/premium - Ver o contratar acceso Premium\\n" +
+      "/terms - Consultar condiciones de Premium\\n" +
+      "/paysupport - Ayuda con pagos\\n" +
       "/estadoacceso - Consultar tu acceso\\n" +
       "/miid - Mostrar tu ID de Telegram" +
       "/juegos nombre - Buscar en catálogos públicos"
