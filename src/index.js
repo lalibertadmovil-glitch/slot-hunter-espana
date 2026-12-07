@@ -2,6 +2,18 @@
 const TELEGRAM_API = "https://api.telegram.org";
 const FUENTE_TOOLSGAMBLING = "https://toolsgambling.com/api/rtp/list";
 const URL_CASINO777 = "https://www.casino777.es/tragaperras";
+const URL_DGOJ_CASINO777 = "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/digital-distribution-management-iberica-sa";
+const URL_DGOJ_REGISTRO = "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores";
+const OPERADORES_VERIFICADOS = [{
+  nombre: "Casino777 España",
+  razonSocial: "Digital Distribution Management Ibérica, S.A.",
+  dominios: ["casino777.es", "bet777.es", "777.es"],
+  licenciaSingular: "Máquinas de azar",
+  estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
+  fuenteLicencia: URL_DGOJ_CASINO777,
+  catalogoPublico: URL_CASINO777,
+  escaneoAutomatico: true
+}];
 
 const TAMANO_TANDA = 100;
 const CLAVE_ESTADO = "catalogo:tools:estado";
@@ -252,6 +264,25 @@ function extraerCatalogoPublicadoCasino777(html) {
   return juegos;
 }
 
+async function crearIndiceCatalogoInternacional(env, totalFuente) {
+  const indice = new Map();
+  for (let offset = 0; offset < totalFuente; offset += TAMANO_TANDA) {
+    const lote = await env.RTP_DB.get(`catalogo:tools:${offset}`, "json");
+    if (!Array.isArray(lote)) continue;
+    for (const juego of lote) {
+      const clave = normalizarNombre(juego.canonical_name);
+      if (clave && !indice.has(clave)) {
+        indice.set(clave, {
+          nombre: juego.canonical_name || null,
+          proveedor: juego.provider_display || null,
+          rtpFuenteInternacional: juego.stated_rtp ?? null
+        });
+      }
+    }
+  }
+  return indice;
+}
+
 async function escanearCasino777(env) {
   if (!env.RTP_DB) {
     throw new Error("KV RTP_DB no está configurado");
@@ -288,20 +319,32 @@ async function escanearCasino777(env) {
     );
   }
 
-  const anterior = await env.RTP_DB.get(
-    CLAVE_CASINO777,
-    "json"
+  const indiceInternacional = await crearIndiceCatalogoInternacional(
+    env,
+    Number(estado.totalFuente || 0)
   );
+  for (const juego of juegosCatalogo) {
+    const coincidencia = indiceInternacional.get(normalizarNombre(juego.nombre));
+    juego.coincidenciaCatalogoInternacional = Boolean(coincidencia);
+    juego.nombreCatalogoInternacional = coincidencia?.nombre || null;
+    juego.proveedorCatalogoInternacional = coincidencia?.proveedor || null;
+    juego.rtpFuenteInternacional = coincidencia?.rtpFuenteInternacional ?? null;
+    juego.verificacionDisponibilidad = "publicado_en_catalogo_publico_del_operador";
+  }
 
-  const previos = new Set(
-    (anterior?.juegosCatalogo || []).map(
-      juego => normalizarNombre(juego.nombre)
-    )
+  const anterior = await env.RTP_DB.get(CLAVE_CASINO777, "json");
+  const previos = new Map(
+    (anterior?.juegosCatalogo || []).map(juego => [
+      normalizarNombre(juego.nombre), juego
+    ])
   );
-
   const nuevos = juegosCatalogo.filter(
     juego => !previos.has(normalizarNombre(juego.nombre))
   );
+  const cambiosProveedor = juegosCatalogo.filter(juego => {
+    const previo = previos.get(normalizarNombre(juego.nombre));
+    return previo && previo.proveedor !== juego.proveedor;
+  });
 
   const resultado = {
     operador: "Casino777 España",
@@ -311,9 +354,12 @@ async function escanearCasino777(env) {
     caracteresRecibidos: html.length,
     totalJuegosCatalogoPublico: juegosCatalogo.length,
     nuevasAltasCatalogo: nuevos.length,
+    cambiosProveedor: cambiosProveedor.length,
+    coincidenciasCatalogoInternacional: juegosCatalogo.filter(juego => juego.coincidenciaCatalogoInternacional).length,
+    operadorVerificadoDGOJ: OPERADORES_VERIFICADOS[0],
     juegosCatalogo,
     nota:
-      "Títulos extraídos de la página pública del operador. No garantizan disponibilidad en todas las cuentas o territorios. RTP y volatilidad no confirmados."
+      "La ficha oficial DGOJ acredita la licencia singular de Máquinas de azar del operador. Los títulos se han detectado en su catálogo público; esto no garantiza disponibilidad para todas las cuentas o territorios. La coincidencia con ToolsGambling es solo una referencia de catálogo. El RTP de esa fuente no es necesariamente el RTP configurado por el casino. RTP del operador y volatilidad no confirmados."
   };
 
   await env.RTP_DB.put(
@@ -321,19 +367,19 @@ async function escanearCasino777(env) {
     JSON.stringify(resultado)
   );
 
-  if (anterior && nuevos.length > 0) {
-    const muestra = nuevos
-      .slice(0, 10)
-      .map(juego =>
-        `• ${juego.nombre} — ${juego.proveedor}`
-      )
-      .join("\n");
-
+  if (anterior && (nuevos.length > 0 || cambiosProveedor.length > 0)) {
+    const lineasNuevas = nuevos.slice(0, 8)
+      .map(juego => `🆕 ${juego.nombre} — ${juego.proveedor}`);
+    const lineasCambios = cambiosProveedor.slice(0, 5).map(juego => {
+      const previo = previos.get(normalizarNombre(juego.nombre));
+      return `🔄 ${juego.nombre}: ${previo?.proveedor || "sin dato"} → ${juego.proveedor}`;
+    });
     await enviarAlertas(
       env,
       "🎰 SLOT HUNTER ESPAÑA\n\n" +
-      `Nuevos juegos publicados en Casino777: ${nuevos.length}\n\n` +
-      muestra +
+      (nuevos.length ? `Nuevos títulos: ${nuevos.length}\n` : "") +
+      (cambiosProveedor.length ? `Cambios de proveedor: ${cambiosProveedor.length}\n` : "") +
+      "\n" + [...lineasNuevas, ...lineasCambios].join("\n") +
       `\n\nFuente: ${URL_CASINO777}`
     );
   }
@@ -383,6 +429,7 @@ async function procesarMensaje(env, mensaje) {
       "/catalogo 2 - Ver otra página\n" +
       "/importacion - Progreso de importación\n" +
       "/alertas - Estado de alertas\n" +
+      "/operadores - Operadores verificados en DGOJ\n" +
       "/kvtest - Comprobar almacenamiento\n" +
       "/casino777 - Catálogo público detectado"
     );
@@ -411,6 +458,19 @@ async function procesarMensaje(env, mensaje) {
     return;
   }
 
+  if (comando === "/operadores") {
+    const lista = OPERADORES_VERIFICADOS.map((operador, i) =>
+      `${i + 1}. ${operador.nombre}\n   Titular: ${operador.razonSocial}\n   Licencia singular: ${operador.licenciaSingular}\n   Catálogo rastreado: ${operador.escaneoAutomatico ? "Sí" : "No"}\n   Ficha DGOJ: ${operador.fuenteLicencia}`
+    ).join("\n\n");
+    await enviarMensaje(
+      env,
+      chatId,
+      "🏛️ OPERADORES VERIFICADOS\n\n" + lista +
+      "\n\nEsta es una lista piloto; no representa todos los operadores con licencia de tragamonedas en España. La licencia se verifica por operador y la presencia de cada juego se comprueba por separado."
+    );
+    return;
+  }
+
   if (comando === "/alertas") {
     const chats = env.RTP_DB
       ? await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json") || []
@@ -424,7 +484,7 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       registrado
-        ? "✅ Tu chat está registrado para alertas de nuevas altas detectadas en los catálogos."
+        ? "✅ Tu chat está registrado para avisos de nuevos títulos y cambios de proveedor detectados en el catálogo público de Casino777. Todavía no hay avisos de cambios RTP o volatilidad."
         : "Envía /start para registrar este chat para alertas."
     );
     return;
@@ -513,6 +573,8 @@ async function procesarMensaje(env, mensaje) {
       "🎰 CATÁLOGO PÚBLICO CASINO777\n\n" +
       `Juegos detectados: ${resultado.totalJuegosCatalogoPublico}\n` +
       `Nuevas altas: ${resultado.nuevasAltasCatalogo || 0}\n` +
+      `Coincidencias con catálogo internacional: ${resultado.coincidenciasCatalogoInternacional || 0}\n` +
+      `Cambios de proveedor: ${resultado.cambiosProveedor || 0}\n` +
       `Fecha: ${resultado.fechaRevision}\n\n` +
       (muestra || "No hay títulos guardados.") +
       "\n\nRTP y volatilidad no confirmados."
@@ -649,6 +711,18 @@ export default {
           { status: 500 }
         );
       }
+    }
+
+    if (
+      request.method === "GET" &&
+      url.pathname === "/operadores-estado"
+    ) {
+      return Response.json({
+        fuente: URL_DGOJ_REGISTRO,
+        operadoresVerificadosConLicenciaDeMaquinasDeAzar: OPERADORES_VERIFICADOS,
+        totalEnEstePiloto: OPERADORES_VERIFICADOS.length,
+        nota: "Piloto parcial. No representa el listado completo de operadores autorizados por DGOJ."
+      });
     }
 
     if (
