@@ -747,7 +747,7 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       registrado
-        ? "✅ Tu chat está registrado para avisos de nuevos títulos y cambios de proveedor detectados en el catálogo público de Casino777. Todavía no hay avisos de cambios RTP o volatilidad."
+        ? "✅ Tu chat está registrado para avisos de nuevos títulos y cambios de proveedor en los catálogos rastreados, y cambios de RTP cuando la fuente pública permite compararlos. No hay datos fiables de volatilidad ni alertas de volatilidad."
         : "Envía /start para registrar este chat para alertas."
     );
     return;
