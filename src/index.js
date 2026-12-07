@@ -420,14 +420,14 @@ function extraerCatalogoAdicional(html, config) {
   const resultados = [];
   const vistos = new Set();
   if (config.parser === "betwayRtp") {
-    const filas = new RegExp("<tr\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/tr>", "gi");
+    const filas = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
     let fila;
     while ((fila = filas.exec(html)) !== null) {
-      const celdas = [...fila[1].matchAll(new RegExp("<t[dh]\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/t[dh]>", "gi"))]
+      const celdas = [...fila[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)]
         .map(x => limpiarTextoHTML(x[1]));
       if (celdas.length < 2) continue;
       const nombre = celdas[0].trim();
-      const valor = celdas[1].match(new RegExp("([0-9]{2,3}(?:[.,][0-9]{1,3})?)\\\\s*%?"));
+      const valor = celdas[1].match(/([0-9]{2,3}(?:[.,][0-9]{1,3})?)\s*%?/);
       if (!valor || nombre.length < 3 || nombre.length > 90) continue;
       const rtp = Number(valor[1].replace(",", "."));
       if (!Number.isFinite(rtp) || rtp < 50 || rtp > 100) continue;
@@ -441,8 +441,7 @@ function extraerCatalogoAdicional(html, config) {
         rtp, rtpFuente: "tabla de RTP teórico publicada en la página pública de Betway España",
         volatilidad: null, estado: "titulo_y_rtp_publicados_en_pagina_oficial"
       });
-    }
-  } else if (config.parser === "juega") {
+    }  } else if (config.parser === "juega") {
     const regex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     let m;
     while ((m = regex.exec(html)) !== null) {
