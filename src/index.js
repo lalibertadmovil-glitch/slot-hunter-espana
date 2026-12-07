@@ -691,12 +691,12 @@ async function procesarMensaje(env, mensaje) {
     return;
   }
   if (comando === "/simularprueba") {
-    const adminId = String(env.ADMIN_CHAT_ID ?? "").trim();
-    if (!adminId || String(userId).trim() !== adminId) {
+    const accesoSolicitante = await obtenerAcceso(env, userId);
+    if (accesoSolicitante.tipo !== "admin") {
       await enviarMensaje(env, chatId, "Este comando es solo para el administrador.");
       return;
     }
-    const usuarioSimulado = "simulacion:" + adminId;
+    const usuarioSimulado = "simulacion:" + String(userId).trim();
     const prueba = await iniciarPruebaGratis(env, usuarioSimulado);
     const accesoSimulado = await obtenerAcceso(env, usuarioSimulado);
     await enviarMensaje(env, chatId,
