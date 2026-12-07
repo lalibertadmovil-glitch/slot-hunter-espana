@@ -398,7 +398,7 @@ async function escanearCasino777(env) {
     });
     await enviarAlertas(
       env,
-      "🎰 SLOT HUNTER ESPAÑA\n\n" +
+      "🎰 SLOT HOT ESPAÑA\n\n" +
       (nuevos.length ? `Nuevos títulos: ${nuevos.length}\n` : "") +
       (cambiosProveedor.length ? `Cambios de proveedor: ${cambiosProveedor.length}\n` : "") +
       "\n" + [...lineasNuevas, ...lineasCambios].join("\n") +
@@ -558,7 +558,7 @@ async function escanearOperadorAdicional(env, config) {
       ...cambiosRtp.slice(0, 8).map(j => "📊 " + j.nombre + ": RTP " + previos.get(normalizarNombre(j.nombre)).rtp + "% → " + j.rtp + "%")
     ];
     await enviarAlertas(env,
-      "🎰 SLOT HUNTER ESPAÑA — " + config.operador + "\n\nNuevas altas: " + nuevos.length +
+      "🎰 SLOT HOT ESPAÑA — " + config.operador + "\n\nNuevas altas: " + nuevos.length +
       "\nCambios de proveedor: " + cambiosProveedor.length +
       "\nCambios de RTP publicado: " + cambiosRtp.length + "\n\n" + detalle.join("\n") +
       "\n\nFuente: " + config.url
@@ -636,7 +636,7 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(
       env,
       chatId,
-      "🎰 SLOT HUNTER ESPAÑA\n\n" +
+      "🎰 SLOT HOT ESPAÑA\n\n" +
       "Comandos:\n" +
       "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
       aviso
@@ -671,7 +671,7 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(
       env,
       chatId,
-      "🟢 SLOT HUNTER ESPAÑA está funcionando."
+      "🟢 SLOT HOT ESPAÑA está funcionando."
     );
     return;
   }
@@ -959,7 +959,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/") {
-      return new Response("SLOT HUNTER ESPAÑA activo");
+      return new Response("SLOT HOT ESPAÑA activo");
     }
 
     if (
