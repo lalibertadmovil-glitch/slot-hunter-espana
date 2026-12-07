@@ -1,12 +1,10 @@
 
-import { extractText } from "unpdf";
-
 const TELEGRAM_API = "https://api.telegram.org";
-const FUENTE_BET365 = "https://www.bet365.es/#/HO/";
 const FUENTE_TOOLSGAMBLING =
-  "https://toolsgambling.com/api/rtp/list?game_type=slot&limit=5&sort=name";
+  "https://toolsgambling.com/api/rtp/list";
 
-const CATALOGO = [];
+const TAMANO_TANDA = 100;
+const CLAVE_ESTADO = "catalogo:tools:estado";
 
 async function telegram(env, method, data) {
   const response = await fetch(
@@ -34,135 +32,127 @@ async function enviarMensaje(env, chatId, texto) {
   });
 }
 
-async function comprobarFuenteRTP(env) {
+// Importa una sola tanda y conserva el progreso en KV.
+async function importarSiguienteTanda(env) {
   if (!env.RTP_DB) {
-    throw new Error("No está configurado el espacio KV RTP_DB");
+    throw new Error("KV RTP_DB no está configurado");
   }
 
-  const pagina = await fetch(FUENTE_BET365, {
-    headers: { "User-Agent": "Mozilla/5.0" }
-  });
+  const anterior =
+    await env.RTP_DB.get(CLAVE_ESTADO, "json");
 
-  if (!pagina.ok) {
-    throw new Error("No se pudo consultar la página de Bet365");
-  }
-
-  const html = await pagina.text();
-
-  const coincidencias = [
-    ...html.matchAll(/https?:\/\/[^"' ]+\.pdf[^"' ]*/gi)
-  ];
-
-  const enlace = coincidencias[0]?.[0];
-
-  if (!enlace) {
+  if (anterior?.completado) {
     return {
-      ok: false,
-      mensaje: "No se encontró un enlace PDF."
+      completado: true,
+      mensaje: "El catálogo ya está importado."
     };
   }
 
-  const respuestaPDF = await fetch(enlace);
+  // Continúa desde la posición guardada.
+  // Si ya existen las primeras 400, continúa desde 400.
+  const offset = Number(anterior?.siguienteOffset ?? 0);
 
-  if (!respuestaPDF.ok) {
-    throw new Error("No se pudo descargar el PDF");
-  }
-
-  const contenido = await respuestaPDF.arrayBuffer();
-
-  if (contenido.byteLength > 15 * 1024 * 1024) {
-    throw new Error("El PDF supera el tamaño permitido");
-  }
-
-  const resultado = await extractText(
-    new Uint8Array(contenido),
-    { mergePages: true }
+  const respuesta = await fetch(
+    `${FUENTE_TOOLSGAMBLING}?game_type=slot&limit=${TAMANO_TANDA}&sort=name&offset=${offset}`,
+    {
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0"
+      }
+    }
   );
 
-  const texto = Array.isArray(resultado.text)
-    ? resultado.text.join("\n")
-    : resultado.text;
+  const texto = await respuesta.text();
+  let datos;
 
-  if (!texto || !texto.trim()) {
-    throw new Error("El PDF no contiene texto extraíble");
+  try {
+    datos = JSON.parse(texto);
+  } catch {
+    throw new Error("La fuente no devolvió JSON válido");
   }
 
-  const hashBuffer = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(texto)
-  );
-
-  const hash = [...new Uint8Array(hashBuffer)]
-    .map(byte => byte.toString(16).padStart(2, "0"))
-    .join("");
-
-  const hashAnterior = await env.RTP_DB.get("bet365:rtp:hash");
-
-  await env.RTP_DB.put("bet365:rtp:pdf_text", texto);
-  await env.RTP_DB.put("bet365:rtp:hash", hash);
-  await env.RTP_DB.put("bet365:rtp:url", enlace);
-  await env.RTP_DB.put(
-    "bet365:rtp:ultima_revision",
-    new Date().toISOString()
-  );
-
-  return {
-    ok: true,
-    cambiado: hashAnterior !== hash,
-    caracteres: texto.length,
-    paginas: resultado.totalPages || null,
-    url: enlace
-  };
-}
-
-async function registrarRTP(env, registro) {
-  const clave = `rtp:${registro.operador}:${registro.juego}`
-    .toLowerCase()
-    .replace(/[^a-z0-9áéíóúñ]+/gi, "_");
-
-  const anterior = await env.RTP_DB.get(clave, "json");
-
-  const nuevo = {
-    ...registro,
-    fecha: new Date().toISOString()
-  };
-
-  await env.RTP_DB.put(clave, JSON.stringify(nuevo));
-
-  if (anterior && anterior.rtp !== nuevo.rtp) {
-    const historial = await env.RTP_DB.get(
-      `${clave}:historial`,
-      "json"
-    ) || [];
-
-    historial.push({
-      fecha: nuevo.fecha,
-      rtp_anterior: anterior.rtp,
-      rtp_nuevo: nuevo.rtp
-    });
-
-    await env.RTP_DB.put(
-      `${clave}:historial`,
-      JSON.stringify(historial)
+  if (!respuesta.ok) {
+    throw new Error(
+      `Error de la fuente: HTTP ${respuesta.status}`
     );
   }
 
-  return nuevo;
+  const juegos = Array.isArray(datos.items)
+    ? datos.items
+    : [];
+
+  const totalFuente =
+    Number(datos.meta?.filtered ?? anterior?.totalFuente ?? 0);
+
+  if (juegos.length === 0) {
+    const estadoFinal = {
+      ...(anterior || {}),
+      totalFuente,
+      siguienteOffset: offset,
+      completado: true,
+      ultimaImportacion: new Date().toISOString(),
+      mensaje: "No quedan más juegos.",
+      atribucion: "ToolsGambling, CC BY 4.0"
+    };
+
+    await env.RTP_DB.put(
+      CLAVE_ESTADO,
+      JSON.stringify(estadoFinal)
+    );
+
+    return estadoFinal;
+  }
+
+  // No se borran las tandas anteriores.
+  await env.RTP_DB.put(
+    `catalogo:tools:${offset}`,
+    JSON.stringify(juegos)
+  );
+
+  const siguienteOffset = offset + juegos.length;
+
+  const estado = {
+    totalFuente,
+    juegosGuardadosEnEstaTanda: juegos.length,
+    offset,
+    siguienteOffset,
+    completado:
+      siguienteOffset >= totalFuente ||
+      juegos.length < TAMANO_TANDA,
+    ultimaImportacion: new Date().toISOString(),
+    atribucion: "ToolsGambling, CC BY 4.0"
+  };
+
+  await env.RTP_DB.put(
+    CLAVE_ESTADO,
+    JSON.stringify(estado)
+  );
+
+  console.log("Importación:", estado);
+
+  return estado;
+}
+
+async function obtenerEstado(env) {
+  if (!env.RTP_DB) return null;
+
+  return await env.RTP_DB.get(CLAVE_ESTADO, "json");
 }
 
 async function procesarMensaje(env, mensaje) {
   if (!mensaje?.text || !mensaje.chat?.id) return;
 
   const chatId = mensaje.chat.id;
-  const comando = mensaje.text.trim().split(" ")[0].toLowerCase();
+  const texto = mensaje.text.trim();
+  const comando = texto.split(/\s+/)[0].toLowerCase();
 
   if (comando === "/start") {
     await enviarMensaje(
       env,
       chatId,
       "🎰 SLOT HUNTER ESPAÑA\n\n" +
-      "Comandos:\n" +
-      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/kvtest"
+      "Comandos disponibles:\n" +
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/kvtest"
     );
     return;
   }
@@ -172,11 +162,13 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       "COMANDOS\n\n" +
-      "/estado - Estado del sistema\n" +
+      "/estado - Estado del bot\n" +
       "/criterios - Información sobre RTP\n" +
-      "/rtp - Datos guardados\n" +
-      "/catalogo - Lista de juegos\n" +
-      "/kvtest - Prueba de almacenamiento"
+      "/rtp - Información RTP guardada\n" +
+      "/catalogo - Ver juegos importados\n" +
+      "/catalogo 2 - Ver otra página\n" +
+      "/importacion - Progreso de importación\n" +
+      "/kvtest - Comprobar almacenamiento"
     );
     return;
   }
@@ -220,6 +212,31 @@ async function procesarMensaje(env, mensaje) {
     return;
   }
 
+  if (comando === "/importacion") {
+    const estado = await obtenerEstado(env);
+
+    if (!estado) {
+      await enviarMensaje(
+        env,
+        chatId,
+        "Todavía no hay información de importación."
+      );
+      return;
+    }
+
+    await enviarMensaje(
+      env,
+      chatId,
+      "📦 PROGRESO DEL CATÁLOGO\n\n" +
+      `Importados aproximadamente: ${estado.siguienteOffset || 0}\n` +
+      `Total de la fuente: ${estado.totalFuente || "Desconocido"}\n` +
+      `Siguiente posición: ${estado.siguienteOffset || 0}\n` +
+      `Completado: ${estado.completado ? "Sí" : "No"}\n` +
+      `Última tanda: ${estado.ultimaImportacion || "Sin datos"}`
+    );
+    return;
+  }
+
   if (comando === "/rtp") {
     const ultimaRevision = env.RTP_DB
       ? await env.RTP_DB.get("bet365:rtp:ultima_revision")
@@ -231,25 +248,65 @@ async function procesarMensaje(env, mensaje) {
       "📊 INFORMACIÓN RTP\n\n" +
       "Última revisión: " +
       (ultimaRevision || "Sin revisión registrada.") +
-      "\n\nLa extracción de las tablas todavía no está automatizada."
+      "\n\nLa extracción automática de las tablas RTP de Bet365 todavía no está completada."
     );
     return;
   }
 
-  if (comando.startsWith("/catalogo")) {
-    const numero = parseInt(
-      comando.replace("/catalogo", ""),
-      10
-    ) || 1;
+  if (comando === "/catalogo") {
+    const numero =
+      Number(texto.replace(/^\/catalogo/i, "").trim()) ||
+      Number(texto.split(/\s+/)[1]) ||
+      1;
 
+    if (!Number.isInteger(numero) || numero < 1) {
+      await enviarMensaje(env, chatId, "Usa /catalogo 1, /catalogo 2, etc.");
+      return;
+    }
+
+    const estado = await obtenerEstado(env);
+    const total = Number(estado?.totalFuente || 0);
     const inicio = (numero - 1) * 20;
-    const juegos = CATALOGO.slice(inicio, inicio + 20);
+    const fin = Math.min(inicio + 20, total);
 
-    if (!juegos.length) {
+    if (inicio >= total) {
+      await enviarMensaje(env, chatId, "No hay más juegos en esa página.");
+      return;
+    }
+
+    const cache = new Map();
+    const lineas = [];
+
+    for (let i = inicio; i < fin; i++) {
+      const offset = Math.floor(i / TAMANO_TANDA) * TAMANO_TANDA;
+
+      if (!cache.has(offset)) {
+        const lote = await env.RTP_DB.get(
+          `catalogo:tools:${offset}`,
+          "json"
+        );
+        cache.set(offset, Array.isArray(lote) ? lote : []);
+      }
+
+      const lote = cache.get(offset);
+      const juego = lote[i - offset];
+
+      if (juego) {
+        const nombre = juego.canonical_name || "Nombre no disponible";
+        const proveedor = juego.provider_display || "Proveedor desconocido";
+        const rtp = juego.stated_rtp != null
+          ? ` | RTP: ${juego.stated_rtp}`
+          : "";
+
+        lineas.push(`${i + 1}. ${nombre}\n   ${proveedor}${rtp}`);
+      }
+    }
+
+    if (lineas.length === 0) {
       await enviarMensaje(
         env,
         chatId,
-        "El catálogo todavía está pendiente de importar."
+        "Esa página todavía no está importada. La importación continúa automáticamente."
       );
       return;
     }
@@ -258,8 +315,8 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       `🎰 CATÁLOGO - PÁGINA ${numero}\n\n` +
-      juegos.map((juego, i) => `${inicio + i + 1}. ${juego}`).join("\n") +
-      `\n\nSiguiente página: /catalogo${numero + 1}`
+      lineas.join("\n\n") +
+      `\n\nSiguiente página: /catalogo ${numero + 1}`
     );
     return;
   }
@@ -281,78 +338,22 @@ export default {
 
     if (
       request.method === "GET" &&
-      url.pathname === "/bet365-test"
+      url.pathname === "/importacion-estado"
     ) {
-      try {
-        const respuesta = await fetch(FUENTE_TOOLSGAMBLING, {
-          headers: {
-            "Accept": "application/json",
-            "User-Agent": "Mozilla/5.0"
-          }
-        });
+      const estado = await obtenerEstado(env);
 
-        const texto = await respuesta.text();
-        const datos = JSON.parse(texto);
-
-        if (!respuesta.ok) {
-          return Response.json({
-            estado: respuesta.status,
-            error: datos
-          });
-        }
-
-        const juegos = Array.isArray(datos.items)
-          ? datos.items
-          : [];
-
-        return Response.json({
-          estado: respuesta.status,
-          total: datos.meta?.filtered ?? datos.meta?.total ?? null,
-          juegosRecibidos: juegos.length,
-          muestra: juegos.map(juego => ({
-            nombre: juego.canonical_name,
-            proveedor: juego.provider_display,
-            rtp: juego.stated_rtp,
-            variantes: juego.rtp_variants,
-            fuente: juego.source_url
-          })),
-          atribucion: "Datos de ToolsGambling, licencia CC BY 4.0"
-        });
-      } catch (error) {
-        return Response.json({
-          error: error.message
-        }, { status: 500 });
-      }
+      return Response.json(
+        estado || { mensaje: "Todavía no hay importación registrada." }
+      );
     }
 
     if (
       request.method === "GET" &&
-      url.pathname === "/importar"
+      url.pathname === "/bet365-test"
     ) {
       try {
-        if (!env.RTP_DB) {
-          return Response.json({
-            error: "KV RTP_DB no está configurado"
-          }, { status: 500 });
-        }
-
-        const solicitado = Number(
-          url.searchParams.get("offset") || 0
-        );
-
-        if (
-          !Number.isInteger(solicitado) ||
-          solicitado < 0
-        ) {
-          return Response.json({
-            error: "El offset debe ser un número entero igual o mayor que cero"
-          }, { status: 400 });
-        }
-
-        const offset = solicitado;
-
         const respuesta = await fetch(
-          `https://toolsgambling.com/api/rtp/list?game_type=slot&limit=100&sort=name&offset=${offset}`,
+          `${FUENTE_TOOLSGAMBLING}?game_type=slot&limit=5&sort=name`,
           {
             headers: {
               "Accept": "application/json",
@@ -361,64 +362,25 @@ export default {
           }
         );
 
-        const texto = await respuesta.text();
-
-        let datos;
-
-        try {
-          datos = JSON.parse(texto);
-        } catch {
-          return Response.json({
-            error: "La fuente no devolvió JSON válido",
-            muestra: texto.slice(0, 300)
-          }, { status: 502 });
-        }
-
-        if (!respuesta.ok) {
-          return Response.json({
-            estado: respuesta.status,
-            error: datos
-          }, { status: respuesta.status });
-        }
-
-        const juegos = Array.isArray(datos.items)
-          ? datos.items
-          : [];
-
-        if (juegos.length === 0) {
-          return Response.json({
-            mensaje: "No se recibieron juegos",
-            offset
-          });
-        }
-
-        await env.RTP_DB.put(
-          `catalogo:tools:${offset}`,
-          JSON.stringify(juegos)
-        );
-
-        const estado = {
-          totalFuente: datos.meta?.filtered ?? null,
-          juegosGuardadosEnEstaTanda: juegos.length,
-          offset,
-          siguienteOffset: offset + juegos.length,
-          ultimaImportacion: new Date().toISOString(),
-          atribucion: "ToolsGambling, CC BY 4.0"
-        };
-
-        await env.RTP_DB.put(
-          "catalogo:tools:estado",
-          JSON.stringify(estado)
-        );
+        const datos = await respuesta.json();
 
         return Response.json({
-          correcto: true,
-          ...estado
+          estado: respuesta.status,
+          total: datos.meta?.filtered ?? null,
+          juegosRecibidos: datos.items?.length || 0,
+          muestra: (datos.items || []).map(juego => ({
+            nombre: juego.canonical_name,
+            proveedor: juego.provider_display,
+            rtp: juego.stated_rtp,
+            fuente: juego.source_url
+          })),
+          atribucion: "ToolsGambling, CC BY 4.0"
         });
       } catch (error) {
-        return Response.json({
-          error: error.message
-        }, { status: 500 });
+        return Response.json(
+          { error: error.message },
+          { status: 500 }
+        );
       }
     }
 
@@ -479,11 +441,12 @@ export default {
     return new Response("No encontrado", { status: 404 });
   },
 
-  async scheduled(event, env, ctx) {
+  // Cloudflare ejecuta una tanda por cada activación programada.
+  async scheduled(controller, env, ctx) {
     ctx.waitUntil(
-      comprobarFuenteRTP(env)
-        .then(resultado => console.log("Revisión RTP:", resultado))
-        .catch(error => console.error("Error RTP:", error))
+      importarSiguienteTanda(env)
+        .then(resultado => console.log("Importación automática:", resultado))
+        .catch(error => console.error("Error de importación:", error))
     );
   }
 };
