@@ -7,6 +7,7 @@ const TAMANO_TANDA = 100;
 const CLAVE_ESTADO = "catalogo:tools:estado";
 const CLAVE_CHATS_ALERTAS = "alertas:chats";
 const CLAVE_CASINO777 = "casino:casino777:coincidencias";
+const INTERVALO_ESCANEO = 6 * 60 * 60 * 1000;
 
 async function telegram(env, method, data) {
   const response = await fetch(
@@ -32,6 +33,23 @@ async function enviarMensaje(env, chatId, texto) {
     chat_id: chatId,
     text: texto
   });
+}
+
+async function enviarAlertas(env, texto) {
+  if (!env.RTP_DB) return;
+
+  const chats =
+    await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json") || [];
+
+  if (!Array.isArray(chats)) return;
+
+  for (const chatId of chats) {
+    try {
+      await enviarMensaje(env, chatId, texto);
+    } catch (error) {
+      console.error("Error enviando alerta:", error);
+    }
+  }
 }
 
 async function registrarChatAlertas(env, chatId) {
@@ -84,18 +102,11 @@ async function importarSiguienteTanda(env) {
     }
   );
 
-  const texto = await respuesta.text();
-  let datos;
-
-  try {
-    datos = JSON.parse(texto);
-  } catch {
-    throw new Error("La fuente no devolvió JSON válido");
-  }
-
   if (!respuesta.ok) {
     throw new Error(`Error de la fuente: HTTP ${respuesta.status}`);
   }
+
+  const datos = await respuesta.json();
 
   const juegos = Array.isArray(datos.items)
     ? datos.items
@@ -160,18 +171,19 @@ async function obtenerEstado(env) {
   return env.RTP_DB.get(CLAVE_ESTADO, "json");
 }
 
-// Normaliza los nombres para comparar diferencias de mayúsculas,
-// acentos, espacios y signos de puntuación.
 function normalizarNombre(valor) {
   return String(valor || "")
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&#39;/gi, "'")
+    .replace(/&apos;/gi, "'")
+    .replace(/&quot;/gi, '"')
     .replace(/[^a-z0-9]/g, "");
 }
 
-// Lee el HTML y compara sus menciones con el catálogo guardado.
-// No modifica las tandas originales.
 async function escanearCasino777(env) {
   if (!env.RTP_DB) {
     throw new Error("KV RTP_DB no está configurado");
@@ -195,36 +207,22 @@ async function escanearCasino777(env) {
   }
 
   const html = await respuesta.text();
-  const contenidoNormalizado = normalizarNombre(
-    html
-      .replace(/&nbsp;/gi, " ")
-      .replace(/&amp;/gi, "&")
-      .replace(/&apos;/gi, "'")
-      .replace(/&#39;/gi, "'")
-      .replace(/&quot;/gi, '"')
-      .replace(/&amp;#39;/gi, "'")
-  );
+  const contenidoNormalizado = normalizarNombre(html);
 
-  const offsets = [];
+  const coincidencias = [];
+  let juegosRevisados = 0;
 
+  // Leer las tandas secuencialmente para reducir la carga del Worker.
   for (
     let offset = 0;
     offset < Number(estado.siguienteOffset || 0);
     offset += TAMANO_TANDA
   ) {
-    offsets.push(offset);
-  }
+    const tanda = await env.RTP_DB.get(
+      `catalogo:tools:${offset}`,
+      "json"
+    );
 
-  const tandas = await Promise.all(
-    offsets.map(offset =>
-      env.RTP_DB.get(`catalogo:tools:${offset}`, "json")
-    )
-  );
-
-  const coincidencias = [];
-  let juegosRevisados = 0;
-
-  for (const tanda of tandas) {
     if (!Array.isArray(tanda)) continue;
 
     for (const juego of tanda) {
@@ -233,7 +231,6 @@ async function escanearCasino777(env) {
       const nombre = juego.canonical_name || "";
       const nombreNormalizado = normalizarNombre(nombre);
 
-      // Evita coincidencias demasiado cortas y poco fiables.
       if (
         nombreNormalizado.length < 5 ||
         !contenidoNormalizado.includes(nombreNormalizado)
@@ -251,23 +248,60 @@ async function escanearCasino777(env) {
     }
   }
 
+  const anterior = await env.RTP_DB.get(
+    CLAVE_CASINO777,
+    "json"
+  );
+
+  const nombresAnteriores = new Set(
+    (anterior?.coincidencias || []).map(
+      juego => normalizarNombre(juego.nombre)
+    )
+  );
+
+  const nuevas = coincidencias.filter(
+    juego => !nombresAnteriores.has(
+      normalizarNombre(juego.nombre)
+    )
+  );
+
   const resultado = {
     operador: "Casino777 España",
     url: URL_CASINO777,
     fechaRevision: new Date().toISOString(),
     estadoHTTP: respuesta.status,
-    bytesRecibidos: html.length,
+    caracteresRecibidos: html.length,
     juegosRevisados,
     totalCoincidencias: coincidencias.length,
+    nuevasCoincidencias: nuevas.length,
     coincidencias,
     criterio:
       "Coincidencia textual en el HTML. No confirma por sí sola disponibilidad para jugar."
   };
 
+  // Guardar primero los resultados.
   await env.RTP_DB.put(
     CLAVE_CASINO777,
     JSON.stringify(resultado)
   );
+
+  // No enviar un aviso masivo en la primera exploración.
+  if (anterior && nuevas.length > 0) {
+    const muestra = nuevas
+      .slice(0, 10)
+      .map(juego =>
+        `• ${juego.nombre} — ${juego.proveedor || "Proveedor desconocido"}`
+      )
+      .join("\n");
+
+    await enviarAlertas(
+      env,
+      "🔎 SLOT HUNTER ESPAÑA\n\n" +
+      `Nuevas coincidencias de texto en Casino777: ${nuevas.length}\n\n` +
+      muestra +
+      "\n\n⚠️ Son coincidencias pendientes de validar, no confirmaciones de disponibilidad."
+    );
+  }
 
   return resultado;
 }
@@ -295,7 +329,7 @@ async function procesarMensaje(env, mensaje) {
       chatId,
       "🎰 SLOT HUNTER ESPAÑA\n\n" +
       "Bot de consulta de tragamonedas.\n\n" +
-      "Comandos disponibles:\n" +
+      "Comandos:\n" +
       "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/alertas\n/kvtest\n/casino777" +
       aviso
     );
@@ -308,14 +342,14 @@ async function procesarMensaje(env, mensaje) {
       chatId,
       "🎰 COMANDOS\n\n" +
       "/estado - Estado del bot\n" +
-      "/criterios - Información sobre RTP\n" +
+      "/criterios - Información RTP\n" +
       "/rtp - Información RTP guardada\n" +
       "/catalogo - Ver juegos importados\n" +
       "/catalogo 2 - Ver otra página\n" +
       "/importacion - Progreso de importación\n" +
-      "/alertas - Estado del registro de alertas\n" +
+      "/alertas - Registro de alertas\n" +
       "/kvtest - Comprobar almacenamiento\n" +
-      "/casino777 - Ver última exploración"
+      "/casino777 - Última exploración"
     );
     return;
   }
@@ -344,13 +378,9 @@ async function procesarMensaje(env, mensaje) {
   }
 
   if (comando === "/alertas") {
-    if (!env.RTP_DB) {
-      await enviarMensaje(env, chatId, "KV no está configurado.");
-      return;
-    }
-
-    const chats =
-      await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json") || [];
+    const chats = env.RTP_DB
+      ? await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json") || []
+      : [];
 
     const registrado =
       Array.isArray(chats) &&
@@ -360,7 +390,7 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       registrado
-        ? "✅ Tu chat está registrado para futuras alertas.\n\nLas comprobaciones y notificaciones automáticas todavía están pendientes de configurar."
+        ? "✅ Tu chat está registrado para futuras alertas.\n\nSe avisará de nuevas coincidencias textuales detectadas en Casino777."
         : "Tu chat todavía no está registrado. Envía /start para registrarlo."
     );
     return;
@@ -403,7 +433,6 @@ async function procesarMensaje(env, mensaje) {
       "📦 PROGRESO DEL CATÁLOGO\n\n" +
       `Importados aproximadamente: ${estado.siguienteOffset || 0}\n` +
       `Total de la fuente: ${estado.totalFuente || "Desconocido"}\n` +
-      `Siguiente posición: ${estado.siguienteOffset || 0}\n` +
       `Completado: ${estado.completado ? "Sí" : "No"}\n` +
       `Última tanda: ${estado.ultimaImportacion || "Sin datos"}`
     );
@@ -421,7 +450,7 @@ async function procesarMensaje(env, mensaje) {
       "📊 INFORMACIÓN RTP\n\n" +
       "Última revisión: " +
       (ultimaRevision || "Sin revisión registrada.") +
-      "\n\nLa extracción automática de las tablas RTP de Bet365 todavía no está completada."
+      "\n\nLa extracción automática de las tablas RTP de Bet365 todavía no está configurada."
     );
     return;
   }
@@ -452,11 +481,12 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       "🔎 EXPLORACIÓN CASINO777\n\n" +
-      `Juegos del catálogo revisados: ${resultado.juegosRevisados}\n` +
+      `Juegos revisados: ${resultado.juegosRevisados}\n` +
       `Coincidencias textuales: ${resultado.totalCoincidencias}\n` +
+      `Nuevas coincidencias: ${resultado.nuevasCoincidencias || 0}\n` +
       `Fecha: ${resultado.fechaRevision}\n\n` +
       (muestra || "No se encontraron coincidencias.") +
-      "\n\n⚠️ Las coincidencias necesitan validación; no confirman disponibilidad para jugar."
+      "\n\n⚠️ Las coincidencias no confirman disponibilidad para jugar."
     );
     return;
   }
@@ -527,20 +557,11 @@ async function procesarMensaje(env, mensaje) {
       }
     }
 
-    if (lineas.length === 0) {
-      await enviarMensaje(
-        env,
-        chatId,
-        "Esa página todavía no está importada."
-      );
-      return;
-    }
-
     await enviarMensaje(
       env,
       chatId,
       `🎰 CATÁLOGO - PÁGINA ${numero}\n\n` +
-      lineas.join("\n\n") +
+      (lineas.join("\n\n") || "No hay juegos en esta página.") +
       `\n\nSiguiente página: /catalogo ${numero + 1}`
     );
     return;
@@ -576,46 +597,6 @@ export default {
 
     if (
       request.method === "GET" &&
-      url.pathname === "/casino777-test"
-    ) {
-      try {
-        const respuesta = await fetch(URL_CASINO777, {
-          headers: {
-            "Accept": "text/html",
-            "User-Agent": "Mozilla/5.0"
-          }
-        });
-
-        const html = await respuesta.text();
-
-        const ejemplos = [
-          "Big Bass Bonanza",
-          "Book of Dead",
-          "Gonzo's Quest",
-          "Starburst"
-        ];
-
-        return Response.json({
-          operador: "Casino777 España",
-          estadoHTTP: respuesta.status,
-          paginaAccesible: respuesta.ok,
-          bytesRecibidos: html.length,
-          juegosDetectados: ejemplos.filter(nombre =>
-            html.toLowerCase().includes(nombre.toLowerCase())
-          ),
-          nota: "Prueba de acceso; todavía no importa juegos."
-        });
-      } catch (error) {
-        return Response.json(
-          { error: error.message },
-          { status: 500 }
-        );
-      }
-    }
-
-    // Nueva ruta: explora el HTML y compara los títulos del catálogo.
-    if (
-      request.method === "GET" &&
       url.pathname === "/casino777-escanear"
     ) {
       try {
@@ -626,6 +607,7 @@ export default {
           estadoHTTP: resultado.estadoHTTP,
           juegosRevisados: resultado.juegosRevisados,
           totalCoincidencias: resultado.totalCoincidencias,
+          nuevasCoincidencias: resultado.nuevasCoincidencias,
           muestra: resultado.coincidencias.slice(0, 30),
           fechaRevision: resultado.fechaRevision,
           nota: resultado.criterio
@@ -654,43 +636,6 @@ export default {
           mensaje: "Todavía no hay resultados guardados."
         }
       );
-    }
-
-    if (
-      request.method === "GET" &&
-      url.pathname === "/bet365-test"
-    ) {
-      try {
-        const respuesta = await fetch(
-          `${FUENTE_TOOLSGAMBLING}?game_type=slot&limit=5&sort=name`,
-          {
-            headers: {
-              "Accept": "application/json",
-              "User-Agent": "Mozilla/5.0"
-            }
-          }
-        );
-
-        const datos = await respuesta.json();
-
-        return Response.json({
-          estado: respuesta.status,
-          total: datos.meta?.filtered ?? null,
-          juegosRecibidos: datos.items?.length || 0,
-          muestra: (datos.items || []).map(juego => ({
-            nombre: juego.canonical_name,
-            proveedor: juego.provider_display,
-            rtp: juego.stated_rtp,
-            fuente: juego.source_url
-          })),
-          atribucion: "ToolsGambling, CC BY 4.0"
-        });
-      } catch (error) {
-        return Response.json(
-          { error: error.message },
-          { status: 500 }
-        );
-      }
     }
 
     if (
@@ -757,14 +702,38 @@ export default {
   },
 
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(
-      importarSiguienteTanda(env)
-        .then(resultado =>
-          console.log("Importación automática:", resultado)
-        )
-        .catch(error =>
-          console.error("Error de importación:", error)
-        )
-    );
+    ctx.waitUntil((async () => {
+      try {
+        const estado = await obtenerEstado(env);
+
+        // Continuar importando si todavía no está completo.
+        if (!estado?.completado) {
+          const resultado = await importarSiguienteTanda(env);
+          console.log("Importación automática:", resultado);
+          return;
+        }
+
+        // Una exploración de Casino777 cada seis horas.
+        const anterior = await env.RTP_DB.get(
+          CLAVE_CASINO777,
+          "json"
+        );
+
+        const ultimaFecha = anterior?.fechaRevision
+          ? new Date(anterior.fechaRevision).getTime()
+          : 0;
+
+        if (Date.now() - ultimaFecha >= INTERVALO_ESCANEO) {
+          const resultado = await escanearCasino777(env);
+          console.log("Exploración Casino777:", {
+            juegosRevisados: resultado.juegosRevisados,
+            coincidencias: resultado.totalCoincidencias,
+            nuevas: resultado.nuevasCoincidencias
+          });
+        }
+      } catch (error) {
+        console.error("Error en tarea automática:", error);
+      }
+    })());
   }
 };
