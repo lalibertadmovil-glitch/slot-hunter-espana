@@ -315,10 +315,7 @@ export default {
       }
     }
 
-        );
-      }
-    }
-
+        
     if (request.method === "GET" && url.pathname === "/kv-test") {
       if (!env.RTP_DB) {
         return new Response("KV no configurado", { status: 500 });
