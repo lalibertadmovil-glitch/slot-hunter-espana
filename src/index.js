@@ -22,8 +22,8 @@ const OPERADORES_VERIFICADOS = [
     licenciaSingular: "Máquinas de azar",
     estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
     fuenteLicencia: "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/8pe-espana-plc",
-    catalogosPublicos: ["https://www.fuegocasino.es/slots", "https://www.platincasino.es/slots"],
-    escaneoAutomatico: false
+    catalogosPublicos: ["https://www.fuegocasino.es/destacados", "https://www.platincasino.es/lista-de-juegos"],
+    escaneoAutomatico: true
   },
   {
     nombre: "Betway",
@@ -409,6 +409,119 @@ async function escanearCasino777(env) {
   return resultado;
 }
 
+
+const ESCANEOS_ADICIONALES = [
+  { slug: "fuegocasino", operador: "FuegoCasino España", url: "https://www.fuegocasino.es/destacados", parser: "tarjetas" },
+  { slug: "platincasino", operador: "PlatinCasino España", url: "https://www.platincasino.es/lista-de-juegos", parser: "resenas" }
+];
+
+function extraerCatalogoAdicional(html, config) {
+  const resultados = [];
+  const vistos = new Set();
+  if (config.parser === "resenas") {
+    const regex = /<h[3-6]\b[^>]*>([\s\S]*?)<\/h[3-6]>([\s\S]{0,260})/gi;
+    let m;
+    while ((m = regex.exec(html)) !== null) {
+      const nombre = limpiarTextoHTML(m[1]);
+      const bloque = m[2];
+      if (nombre.length < 3 || nombre.length > 90) continue;
+      if (/^(lista de reseñas|buscar juego|juegos|información)$/i.test(nombre)) continue;
+      const clave = normalizarNombre(nombre);
+      if (!clave || vistos.has(clave)) continue;
+      vistos.add(clave);
+      const rm = bloque.match(/RTP\s*:?\s*([0-9]{1,3}(?:[.,][0-9]{1,3})?)/i);
+      const rv = rm ? Number(rm[1].replace(",", ".")) : null;
+      const rtp = Number.isFinite(rv) && rv > 0 && rv <= 100 ? rv : null;
+      const contexto = html.slice(Math.max(0, m.index - 500), m.index + m[0].length);
+      const pm = contexto.match(/<img\b[^>]*alt=["']([^"']{2,60})["']/i);
+      resultados.push({
+        nombre: nombre,
+        proveedor: pm ? limpiarTextoHTML(pm[1]) : null,
+        urlJuego: null,
+        operador: config.operador,
+        fuente: config.url,
+        fechaDeteccion: new Date().toISOString(),
+        rtp: rtp,
+        rtpFuente: rtp === null ? null : "ficha pública de reseña del operador",
+        volatilidad: null,
+        estado: "publicado_en_pagina_publica_del_operador"
+      });
+    }
+  } else {
+    const regex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>([\s\S]{0,300})/gi;
+    let m;
+    while ((m = regex.exec(html)) !== null) {
+      const nombre = limpiarTextoHTML(m[2]);
+      const alrededor = limpiarTextoHTML(m[3]);
+      const pm = alrededor.match(/^\s*,?\s*de\s+([^:,.]{2,60})/i);
+      if (nombre.length < 3 || nombre.length > 90 || !pm) continue;
+      const clave = normalizarNombre(nombre);
+      if (!clave || vistos.has(clave)) continue;
+      vistos.add(clave);
+      let urlJuego = null;
+      try { urlJuego = new URL(m[1], config.url).href; } catch (_) {}
+      resultados.push({
+        nombre: nombre, proveedor: pm[1].trim(), urlJuego: urlJuego,
+        operador: config.operador, fuente: config.url,
+        fechaDeteccion: new Date().toISOString(), rtp: null,
+        volatilidad: null, estado: "publicado_en_pagina_publica_del_operador"
+      });
+    }
+  }
+  return resultados;
+}
+
+async function escanearOperadorAdicional(env, config) {
+  const respuesta = await fetch(config.url, {
+    headers: { "Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; SlotHunterEspana/1.0)" }
+  });
+  if (!respuesta.ok) throw new Error(config.operador + ": HTTP " + respuesta.status);
+  const html = await respuesta.text();
+  const juegos = extraerCatalogoAdicional(html, config);
+  if (!juegos.length) throw new Error(config.operador + ": página accesible, pero no se extrajeron títulos con el formato esperado; se conservan los datos anteriores.");
+  const clave = "casino:" + config.slug + ":catalogo";
+  const anterior = await env.RTP_DB.get(clave, "json");
+  const previos = new Map((anterior?.juegos || []).map(j => [normalizarNombre(j.nombre), j]));
+  const nuevos = juegos.filter(j => !previos.has(normalizarNombre(j.nombre)));
+  const cambiosProveedor = juegos.filter(j => {
+    const previo = previos.get(normalizarNombre(j.nombre));
+    return previo && previo.proveedor && j.proveedor && previo.proveedor !== j.proveedor;
+  });
+  const resultado = {
+    operador: config.operador, url: config.url, estadoHTTP: respuesta.status,
+    fechaRevision: new Date().toISOString(), totalJuegosPaginaPublica: juegos.length,
+    nuevasAltas: nuevos.length, cambiosProveedor: cambiosProveedor.length, juegos: juegos,
+    nota: "Títulos encontrados en página pública. No garantiza acceso para todas las cuentas. El RTP solo se incluye cuando aparece en la ficha pública de reseña; no equivale necesariamente al RTP configurado en la sesión de juego. Volatilidad no confirmada."
+  };
+  await env.RTP_DB.put(clave, JSON.stringify(resultado));
+  if (anterior && (nuevos.length || cambiosProveedor.length)) {
+    const detalle = [
+      ...nuevos.slice(0, 8).map(j => "🆕 " + j.nombre + (j.proveedor ? " — " + j.proveedor : "")),
+      ...cambiosProveedor.slice(0, 5).map(j => "🔄 " + j.nombre + ": " + (previos.get(normalizarNombre(j.nombre))?.proveedor || "sin dato") + " → " + j.proveedor)
+    ];
+    await enviarAlertas(env,
+      "🎰 SLOT HUNTER ESPAÑA — " + config.operador + "\n\nNuevas altas: " + nuevos.length +
+      "\nCambios de proveedor: " + cambiosProveedor.length + "\n\n" + detalle.join("\n") +
+      "\n\nFuente: " + config.url
+    );
+  }
+  return resultado;
+}
+
+async function escanearOperadoresAdicionales(env) {
+  const resultados = [];
+  for (const config of ESCANEOS_ADICIONALES) {
+    try {
+      const r = await escanearOperadorAdicional(env, config);
+      resultados.push({ operador: r.operador, estado: "correcto", juegos: r.totalJuegosPaginaPublica, nuevasAltas: r.nuevasAltas });
+    } catch (error) {
+      console.error("Error escaneando operador:", config.operador, error);
+      resultados.push({ operador: config.operador, estado: "pendiente_o_error", error: error.message });
+    }
+  }
+  return resultados;
+}
+
 async function procesarMensaje(env, mensaje) {
   if (!mensaje?.text || !mensaje.chat?.id) return;
 
@@ -743,6 +856,29 @@ export default {
 
     if (
       request.method === "GET" &&
+      url.pathname === "/operadores-escanear"
+    ) {
+      if (!env.RTP_DB) return Response.json({ error: "KV RTP_DB no está configurado" }, { status: 500 });
+      const resultados = await escanearOperadoresAdicionales(env);
+      return Response.json({
+        resultados,
+        nota: "FuegoCasino y PlatinCasino se exploran por separado. Betway queda pendiente: no se ha validado una página pública de listado de títulos."
+      });
+    }
+
+    if (
+      request.method === "GET" &&
+      url.pathname === "/operadores-catalogos"
+    ) {
+      const resultados = [];
+      for (const config of ESCANEOS_ADICIONALES) {
+        resultados.push({ operador: config.operador, resultado: await env.RTP_DB?.get("casino:" + config.slug + ":catalogo", "json") });
+      }
+      return Response.json({ casino777: await env.RTP_DB?.get(CLAVE_CASINO777, "json"), operadoresAdicionales: resultados });
+    }
+
+    if (
+      request.method === "GET" &&
       url.pathname === "/operadores-estado"
     ) {
       return Response.json({
@@ -842,6 +978,9 @@ export default {
           console.log("Importación automática:", resultado);
           return;
         }
+
+        const adicionales = await escanearOperadoresAdicionales(env);
+        console.log("Exploración adicional:", adicionales);
 
         const anterior = await env.RTP_DB.get(
           CLAVE_CASINO777,
