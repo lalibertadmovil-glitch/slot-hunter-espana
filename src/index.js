@@ -42,6 +42,64 @@ const CLAVE_ESTADO = "catalogo:tools:estado";
 const CLAVE_CHATS_ALERTAS = "alertas:chats";
 const CLAVE_CASINO777 = "casino:casino777:coincidencias";
 const INTERVALO_ESCANEO = 6 * 60 * 60 * 1000;
+const PRECIO_PREMIUM_STARS = 100;
+const PERIODO_PREMIUM_SEGUNDOS = 2592000;
+const DURACION_PRUEBA_MS = 24 * 60 * 60 * 1000;
+async function obtenerAcceso(env, userId) {
+  const id = String(userId);
+  if (env.ADMIN_CHAT_ID && id === String(env.ADMIN_CHAT_ID)) return { tipo: "admin", activo: true };
+  const registro = await env.RTP_DB?.get("premium:usuario:" + id, "json");
+  if (registro?.expiraEn && registro.expiraEn > Date.now()) return { tipo: "premium", activo: true, expiraEn: registro.expiraEn };
+  const prueba = await env.RTP_DB?.get("premium:prueba:" + id, "json");
+  if (prueba?.expiraEn && prueba.expiraEn > Date.now()) return { tipo: "prueba", activo: true, expiraEn: prueba.expiraEn };
+  return { tipo: "inactivo", activo: false, pruebaUsada: Boolean(prueba) };
+}
+async function iniciarPruebaGratis(env, userId) {
+  if (!env.RTP_DB) throw new Error("KV RTP_DB no está configurado");
+  const key = "premium:prueba:" + String(userId);
+  let prueba = await env.RTP_DB.get(key, "json");
+  if (!prueba) {
+    prueba = { inicio: Date.now(), expiraEn: Date.now() + DURACION_PRUEBA_MS };
+    await env.RTP_DB.put(key, JSON.stringify(prueba));
+  }
+  return prueba;
+}
+async function enviarFacturaPremium(env, chatId) {
+  return telegram(env, "sendInvoice", {
+    chat_id: chatId, title: "SLOT HOT ESPAÑA Premium",
+    description: "Acceso Premium durante 30 días. Suscripción mensual en Telegram Stars.",
+    payload: "slot_hot_premium_monthly:" + String(chatId), provider_token: "",
+    currency: "XTR", prices: [{ label: "Premium mensual", amount: PRECIO_PREMIUM_STARS }],
+    subscription_period: PERIODO_PREMIUM_SEGUNDOS
+  });
+}
+async function procesarPagoExitoso(env, mensaje) {
+  const pago = mensaje?.successful_payment;
+  if (!pago || pago.currency !== "XTR" || pago.total_amount !== PRECIO_PREMIUM_STARS) return;
+  const chatId = mensaje.chat?.id;
+  const userId = mensaje.from?.id || chatId;
+  if (!chatId || !userId || pago.invoice_payload !== "slot_hot_premium_monthly:" + String(chatId)) return;
+  if (!env.RTP_DB) throw new Error("KV RTP_DB no está configurado");
+  const chargeId = pago.telegram_payment_charge_id;
+  if (chargeId && await env.RTP_DB.get("premium:pago:" + chargeId)) return;
+  const expiraEn = pago.subscription_expiration_date ? pago.subscription_expiration_date * 1000 : Date.now() + PERIODO_PREMIUM_SEGUNDOS * 1000;
+  await env.RTP_DB.put("premium:usuario:" + String(userId), JSON.stringify({
+    tipo: "premium", expiraEn, ultimoPago: Date.now(), telegramPaymentChargeId: chargeId || null, isRecurring: Boolean(pago.is_recurring)
+  }));
+  if (chargeId) await env.RTP_DB.put("premium:pago:" + chargeId, "procesado");
+  await enviarMensaje(env, chatId, "⭐ ¡Pago recibido! SLOT HOT ESPAÑA Premium está activo hasta " + new Date(expiraEn).toISOString() + ".");
+}
+async function procesarPreCheckout(env, query) {
+  const payload = query.invoice_payload || "";
+  const valido = payload.startsWith("slot_hot_premium_monthly:") &&
+    query.currency === "XTR" && query.total_amount === PRECIO_PREMIUM_STARS &&
+    payload === "slot_hot_premium_monthly:" + String(query.from?.id);
+  await telegram(env, "answerPreCheckoutQuery", {
+    pre_checkout_query_id: query.id, ok: Boolean(valido),
+    ...(!valido ? { error_message: "La factura no es válida. Vuelve a solicitarla desde /premium." } : {})
+  });
+}
+
 
 async function telegram(env, method, data) {
   const response = await fetch(
@@ -615,11 +673,61 @@ async function obtenerCatalogoUnificado(env) {
 }
 
 async function procesarMensaje(env, mensaje) {
-  if (!mensaje?.text || !mensaje.chat?.id) return;
+  if (!mensaje?.chat?.id) return;
+  if (mensaje.successful_payment) {
+    await procesarPagoExitoso(env, mensaje);
+    return;
+  }
+  if (!mensaje.text) return;
 
   const chatId = mensaje.chat.id;
+  const userId = mensaje.from?.id || chatId;
   const texto = mensaje.text.trim();
   const comando = texto.split(/\s+/)[0].toLowerCase();
+
+  if (comando === "/miid") {
+    await enviarMensaje(env, chatId, "Tu ID numérico de Telegram es: " + String(userId));
+    return;
+  }
+  if (comando === "/start") {
+    try { await iniciarPruebaGratis(env, userId); }
+    catch (error) { console.error("No se pudo iniciar prueba:", error); }
+  }
+  if (comando === "/premium" || comando === "/estadoacceso") {
+    const acceso = await obtenerAcceso(env, userId);
+    if (comando === "/estadoacceso") {
+      const detalle = acceso.activo
+        ? (acceso.tipo === "admin" ? "Acceso de administrador activo." : (acceso.tipo === "prueba" ? "Prueba gratuita activa hasta " : "Premium activo hasta ") + new Date(acceso.expiraEn).toISOString())
+        : "Tu acceso gratuito ha terminado. Premium cuesta 100 Stars cada 30 días.";
+      await enviarMensaje(env, chatId, "🎰 ESTADO DE ACCESO\n\n" + detalle);
+      return;
+    }
+    if (acceso.tipo === "admin") {
+      await enviarMensaje(env, chatId, "👑 Tienes acceso de administrador.");
+      return;
+    }
+    if (acceso.tipo === "prueba") {
+      await enviarMensaje(env, chatId, "🎁 Tu prueba gratuita de 24 horas está activa hasta " + new Date(acceso.expiraEn).toISOString() + ". Después podrás contratar Premium por 100 Stars cada 30 días.");
+      return;
+    }
+    if (acceso.tipo === "premium") {
+      await enviarMensaje(env, chatId, "⭐ Ya tienes Premium activo hasta " + new Date(acceso.expiraEn).toISOString() + ".");
+      return;
+    }
+    if (env.PAYMENTS_ENABLED !== "true") {
+      await enviarMensaje(env, chatId, "💎 Premium cuesta 100 Stars cada 30 días. Los pagos siguen desactivados mientras terminamos las pruebas; no se realizará ningún cobro.");
+      return;
+    }
+    await enviarFacturaPremium(env, chatId);
+    return;
+  }
+  if (env.ADMIN_CHAT_ID && String(userId) !== String(env.ADMIN_CHAT_ID)) {
+    const acceso = await obtenerAcceso(env, userId);
+    if (!acceso.activo && !["/ayuda", "/start"].includes(comando)) {
+      await enviarMensaje(env, chatId, "⏳ Tu prueba gratuita de 24 horas ha terminado. Usa /premium para contratar el acceso mensual.");
+      return;
+    }
+  }
 
   if (comando === "/start") {
     let aviso = "";
@@ -637,6 +745,7 @@ async function procesarMensaje(env, mensaje) {
       env,
       chatId,
       "🎰 SLOT HOT ESPAÑA\n\n" +
+      "🎁 Prueba gratuita de 24 horas. Usa /premium para ver tu acceso.\n\n" +
       "Comandos:\n" +
       "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
       aviso
@@ -1107,17 +1216,15 @@ export default {
       const actualizacion = await request.json();
 
       try {
-        await procesarMensaje(env, actualizacion.message);
-      } catch (error) {
-        console.error("Error procesando mensaje:", error);
-
-        if (actualizacion.message?.chat?.id) {
-          await enviarMensaje(
-            env,
-            actualizacion.message.chat.id,
-            "Ha ocurrido un error. Inténtalo de nuevo."
-          );
+        if (actualizacion.pre_checkout_query) {
+          await procesarPreCheckout(env, actualizacion.pre_checkout_query);
+        } else if (actualizacion.message) {
+          await procesarMensaje(env, actualizacion.message);
         }
+      } catch (error) {
+        console.error("Error procesando actualización:", error);
+        const chatId = actualizacion.message?.chat?.id;
+        if (chatId) await enviarMensaje(env, chatId, "Ha ocurrido un error. Inténtalo de nuevo.");
       }
 
       return new Response("OK");
