@@ -4,16 +4,38 @@ const FUENTE_TOOLSGAMBLING = "https://toolsgambling.com/api/rtp/list";
 const URL_CASINO777 = "https://www.casino777.es/tragaperras";
 const URL_DGOJ_CASINO777 = "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/digital-distribution-management-iberica-sa";
 const URL_DGOJ_REGISTRO = "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores";
-const OPERADORES_VERIFICADOS = [{
-  nombre: "Casino777 España",
-  razonSocial: "Digital Distribution Management Ibérica, S.A.",
-  dominios: ["casino777.es", "bet777.es", "777.es"],
-  licenciaSingular: "Máquinas de azar",
-  estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
-  fuenteLicencia: URL_DGOJ_CASINO777,
-  catalogoPublico: URL_CASINO777,
-  escaneoAutomatico: true
-}];
+const OPERADORES_VERIFICADOS = [
+  {
+    nombre: "Casino777 España",
+    razonSocial: "Digital Distribution Management Ibérica, S.A.",
+    dominios: ["casino777.es", "bet777.es", "777.es"],
+    licenciaSingular: "Máquinas de azar",
+    estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
+    fuenteLicencia: URL_DGOJ_CASINO777,
+    catalogoPublico: URL_CASINO777,
+    escaneoAutomatico: true
+  },
+  {
+    nombre: "FuegoCasino / PlatinCasino",
+    razonSocial: "8PE España, PLC",
+    dominios: ["fuegocasino.es", "platincasino.es"],
+    licenciaSingular: "Máquinas de azar",
+    estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
+    fuenteLicencia: "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/8pe-espana-plc",
+    catalogoPublico: null,
+    escaneoAutomatico: false
+  },
+  {
+    nombre: "Betway",
+    razonSocial: "Betway Spain, S.A.",
+    dominios: ["betway.es"],
+    licenciaSingular: "Máquinas de azar",
+    estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
+    fuenteLicencia: "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/betway-spain-sa",
+    catalogoPublico: null,
+    escaneoAutomatico: false
+  }
+];
 
 const TAMANO_TANDA = 100;
 const CLAVE_ESTADO = "catalogo:tools:estado";
