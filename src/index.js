@@ -638,7 +638,7 @@ async function procesarMensaje(env, mensaje) {
       chatId,
       "🎰 SLOT HUNTER ESPAÑA\n\n" +
       "Comandos:\n" +
-      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/alertas\n/operadores\n/kvtest\n/casino777" +
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
       aviso
     );
     return;
@@ -658,7 +658,10 @@ async function procesarMensaje(env, mensaje) {
       "/alertas - Estado de alertas\n" +
       "/operadores - Operadores verificados en DGOJ\n" +
       "/kvtest - Comprobar almacenamiento\n" +
-      "/casino777 - Catálogo público detectado\\n" +
+      "/casino777 - Catálogo público detectado\n" +
+      "/catalogos - Resumen de catálogos públicos\n" +
+      "/juegos nombre - Buscar un juego en los catálogos\n" +
+      "/probaralerta - Enviar un aviso de prueba a este chat" +
       "/juegos nombre - Buscar en catálogos públicos"
     );
     return;
@@ -734,6 +737,20 @@ async function procesarMensaje(env, mensaje) {
       "🏛️ OPERADORES VERIFICADOS\n\n" + lista +
       "\n\nEsta es una lista piloto; no representa todos los operadores con licencia de tragamonedas en España. La licencia se verifica por operador y la presencia de cada juego se comprueba por separado."
     );
+    return;
+  }
+
+  if (comando === "/probaralerta") {
+    try {
+      await enviarMensaje(
+        env,
+        chatId,
+        "🧪 PRUEBA DE ALERTAS\n\nEl bot puede enviarte mensajes directos. Las alertas automáticas se enviarán cuando los próximos escaneos detecten altas o cambios en las fuentes públicas."
+      );
+    } catch (error) {
+      console.error("Error en prueba de alerta:", error);
+      await enviarMensaje(env, chatId, "No se pudo enviar la prueba de alerta: " + error.message);
+    }
     return;
   }
 
