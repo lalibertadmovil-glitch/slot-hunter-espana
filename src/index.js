@@ -450,6 +450,8 @@ function extraerCatalogoAdicional(html, config) {
       if (!titulo) continue;
       const nombre = titulo[1].trim();
       if (nombre.length < 3 || nombre.length > 90) continue;
+      if (/^(ahora|aquí|mas información|más información)$/i.test(nombre)) continue;
+      if (/\b(ruleta|roulette|blackjack|p[oó]ker|bingo)\b/i.test(nombre)) continue;
       const clave = normalizarNombre(nombre);
       if (!clave || vistos.has(clave)) continue;
       vistos.add(clave);
@@ -474,13 +476,14 @@ function extraerCatalogoAdicional(html, config) {
       const nombre = limpiarTextoHTML(m[1]);
       const bloque = m[2];
       if (nombre.length < 3 || nombre.length > 90) continue;
-      if (/^(lista de reseñas|buscar juego|juegos|información)$/i.test(nombre)) continue;
+      if (/^(lista de reseñas|buscar juego|juegos|información|ahora|inicio|casino)$/i.test(nombre)) continue;
+      if (/\b(ruleta|roulette|blackjack|p[oó]ker|bingo)\b/i.test(nombre)) continue;
       const clave = normalizarNombre(nombre);
       if (!clave || vistos.has(clave)) continue;
       vistos.add(clave);
       const rm = bloque.match(/RTP\s*:?\s*([0-9]{1,3}(?:[.,][0-9]{1,3})?)/i);
       const rv = rm ? Number(rm[1].replace(",", ".")) : null;
-      const rtp = Number.isFinite(rv) && rv > 0 && rv <= 100 ? rv : null;
+      const rtp = Number.isFinite(rv) && rv >= 50 && rv <= 100 ? rv : null;
       const contexto = html.slice(Math.max(0, m.index - 500), m.index + m[0].length);
       const pm = contexto.match(/<img\b[^>]*alt=["']([^"']{2,60})["']/i);
       resultados.push({
