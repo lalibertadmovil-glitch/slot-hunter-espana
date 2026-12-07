@@ -433,7 +433,7 @@ async function procesarMensaje(env, mensaje) {
       chatId,
       "🎰 SLOT HUNTER ESPAÑA\n\n" +
       "Comandos:\n" +
-      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/alertas\n/kvtest\n/casino777" +
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/alertas\n/operadores\n/kvtest\n/casino777" +
       aviso
     );
     return;
@@ -584,9 +584,15 @@ async function procesarMensaje(env, mensaje) {
 
     const muestra = (resultado.juegosCatalogo || [])
       .slice(0, 15)
-      .map((juego, i) =>
-        `${i + 1}. ${juego.nombre} — ${juego.proveedor}`
-      )
+       .map((juego, i) => {
+        const cruce = juego.coincidenciaCatalogoInternacional
+          ? " | coincide con catálogo internacional"
+          : "";
+        const rtpFuente = juego.rtpFuenteInternacional != null
+          ? ` | RTP fuente internacional: ${juego.rtpFuenteInternacional}`
+          : "";
+        return `${i + 1}. ${juego.nombre} — ${juego.proveedor}${cruce}${rtpFuente}`;
+      })
       .join("\n");
 
     await enviarMensaje(
