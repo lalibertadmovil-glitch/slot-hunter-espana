@@ -82,13 +82,44 @@ async function procesarPagoExitoso(env, mensaje) {
   if (!chatId || !userId || pago.invoice_payload !== "slot_hot_premium_monthly:" + String(chatId)) return;
   if (!env.RTP_DB) throw new Error("KV RTP_DB no está configurado");
   const chargeId = pago.telegram_payment_charge_id;
-  if (chargeId && await env.RTP_DB.get("premium:pago:" + chargeId)) return;
+  if (!chargeId) return;
+  if (await env.RTP_DB.get("premium:pago:" + chargeId)) return;
   const expiraEn = pago.subscription_expiration_date ? pago.subscription_expiration_date * 1000 : Date.now() + PERIODO_PREMIUM_SEGUNDOS * 1000;
   await env.RTP_DB.put("premium:usuario:" + String(userId), JSON.stringify({
-    tipo: "premium", expiraEn, ultimoPago: Date.now(), telegramPaymentChargeId: chargeId || null, isRecurring: Boolean(pago.is_recurring)
+    tipo: "premium", expiraEn, ultimoPago: Date.now(), telegramPaymentChargeId: chargeId, isRecurring: Boolean(pago.is_recurring)
   }));
-  if (chargeId) await env.RTP_DB.put("premium:pago:" + chargeId, "procesado");
+  await env.RTP_DB.put("premium:pago:" + chargeId, "procesado");
+  await env.RTP_DB.put("premium:pago_detalle:" + chargeId, JSON.stringify({
+    userId: String(userId), chatId: String(chatId), invoicePayload: pago.invoice_payload,
+    totalAmount: pago.total_amount, currency: pago.currency, procesadoEn: Date.now()
+  }));
   await enviarMensaje(env, chatId, "⭐ ¡Pago recibido! SLOT HOT ESPAÑA Premium está activo hasta " + new Date(expiraEn).toISOString() + ".");
+}
+async function procesarReembolso(env, mensaje) {
+  const reembolso = mensaje?.refunded_payment;
+  if (!reembolso || reembolso.currency !== "XTR" || reembolso.total_amount !== PRECIO_PREMIUM_STARS) return;
+  const chatId = mensaje.chat?.id;
+  const chargeId = reembolso.telegram_payment_charge_id;
+  if (!chatId || mensaje.chat?.type !== "private" || !chargeId || !env.RTP_DB) return;
+  const detalle = await env.RTP_DB.get("premium:pago_detalle:" + chargeId, "json");
+  if (!detalle || detalle.userId !== String(chatId) ||
+      reembolso.invoice_payload !== "slot_hot_premium_monthly:" + String(chatId)) return;
+  if (await env.RTP_DB.get("premium:reembolso:" + chargeId)) return;
+  const claveUsuario = "premium:usuario:" + String(chatId);
+  const accesoActual = await env.RTP_DB.get(claveUsuario, "json");
+  if (accesoActual?.telegramPaymentChargeId === chargeId) {
+    accesoActual.expiraEn = Date.now();
+    accesoActual.reembolsado = true;
+    await env.RTP_DB.put(claveUsuario, JSON.stringify(accesoActual));
+  }
+  await env.RTP_DB.put("premium:reembolso:" + chargeId, JSON.stringify({
+    userId: String(chatId), totalAmount: reembolso.total_amount, fecha: Date.now()
+  }));
+  await enviarMensaje(env, chatId,
+    accesoActual?.telegramPaymentChargeId === chargeId
+      ? "↩️ Hemos registrado el reembolso. El acceso Premium asociado a ese pago ha sido desactivado."
+      : "↩️ Hemos registrado el reembolso del pago. Tu acceso actual no se ha modificado porque corresponde a otro pago."
+  );
 }
 async function procesarPreCheckout(env, query) {
   const payload = query.invoice_payload || "";
@@ -675,6 +706,10 @@ async function obtenerCatalogoUnificado(env) {
 
 async function procesarMensaje(env, mensaje) {
   if (!mensaje?.chat?.id) return;
+  if (mensaje.refunded_payment) {
+    await procesarReembolso(env, mensaje);
+    return;
+  }
   if (mensaje.successful_payment) {
     await procesarPagoExitoso(env, mensaje);
     return;
