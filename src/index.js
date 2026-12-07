@@ -279,7 +279,7 @@ export default {
     if (request.method === "GET" && url.pathname === "/bet365-test") {
       try {
         const respuesta = await fetch(
-          "https://casino.bet365.es/slots/all",
+          "https://casino.bet365.es/all-games/AllSlots",
           {
             headers: {
               "User-Agent": "Mozilla/5.0",
