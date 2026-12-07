@@ -709,6 +709,32 @@ async function procesarMensaje(env, mensaje) {
     );
     return;
   }
+  if (comando === "/simularcaducidad") {
+    const accesoSolicitante = await obtenerAcceso(env, userId);
+    if (accesoSolicitante.tipo !== "admin") {
+      await enviarMensaje(env, chatId, "Este comando es solo para el administrador.");
+      return;
+    }
+    if (!env.RTP_DB) {
+      await enviarMensaje(env, chatId, "Error: KV RTP_DB no está configurado.");
+      return;
+    }
+    const ahora = Date.now();
+    const usuarioSimulado = "simulacion-caducada:" + String(userId).trim();
+    await env.RTP_DB.put("premium:prueba:" + usuarioSimulado, JSON.stringify({
+      inicio: ahora - DURACION_PRUEBA_MS,
+      expiraEn: ahora - 1000
+    }));
+    const accesoSimulado = await obtenerAcceso(env, usuarioSimulado);
+    await enviarMensaje(env, chatId,
+      "🧪 COMPROBACIÓN DE CADUCIDAD\\n\\n" +
+      "Usuario de prueba independiente: caducado.\\n" +
+      "Acceso: " + (!accesoSimulado.activo && accesoSimulado.pruebaUsada ? "BLOQUEADO CORRECTAMENTE" : "ERROR") + "\\n" +
+      "La fecha de caducidad está en el pasado.\\n\\n" +
+      "No se ha modificado tu cuenta ni se ha realizado ningún cobro."
+    );
+    return;
+  }
   if (comando === "/start") {
     try { await iniciarPruebaGratis(env, userId); }
     catch (error) { console.error("No se pudo iniciar prueba:", error); }
