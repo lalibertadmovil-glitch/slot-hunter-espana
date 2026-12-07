@@ -1,4 +1,4 @@
-
+import { extractText } from "unpdf";
 const CATALOGO = [
   "King's Mystery",
   "Mega Fire Blaze: Khonsu God of Moon PowerPlay Jackpot",
