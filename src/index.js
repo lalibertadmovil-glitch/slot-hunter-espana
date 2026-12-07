@@ -22,7 +22,7 @@ const OPERADORES_VERIFICADOS = [
     licenciaSingular: "Máquinas de azar",
     estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
     fuenteLicencia: "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/8pe-espana-plc",
-    catalogoPublico: null,
+    catalogosPublicos: ["https://www.fuegocasino.es/slots", "https://www.platincasino.es/slots"],
     escaneoAutomatico: false
   },
   {
@@ -32,7 +32,7 @@ const OPERADORES_VERIFICADOS = [
     licenciaSingular: "Máquinas de azar",
     estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
     fuenteLicencia: "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/betway-spain-sa",
-    catalogoPublico: null,
+    catalogosPublicos: ["https://betway.es/es/es/casino"],
     escaneoAutomatico: false
   }
 ];
