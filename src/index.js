@@ -116,6 +116,19 @@ async function procesarPagoExitoso(env, mensaje) {
   await enviarMensaje(env, chatId,
     "⭐ ¡Pago recibido! SLOT HOT ESPAÑA Premium está activo hasta " +
     new Date(expiraFinal).toISOString() + ". Para cancelar la próxima renovación usa /cancelarpremium.");
+  const adminId = String(env.ADMIN_CHAT_ID ?? "").trim();
+  if (adminId && adminId !== String(userId)) {
+    try {
+      await enviarMensaje(env, adminId,
+        "💳 NUEVA SUSCRIPCIÓN — SLOT HOT ESPAÑA\\n\\n" +
+        "Usuario: " + String(userId) + "\\n" +
+        "Importe: " + pago.total_amount + " ⭐\\n" +
+        "Caduca: " + new Date(expiraFinal).toLocaleString("es-ES", { timeZone: "Europe/Madrid" })
+      );
+    } catch (error) {
+      console.error("No se pudo avisar al administrador del pago:", error);
+    }
+  }
 }
 
 async function procesarReembolso(env, mensaje) {
