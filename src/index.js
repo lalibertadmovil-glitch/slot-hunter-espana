@@ -770,7 +770,10 @@ async function procesarMensaje(env, mensaje) {
       "/casino777 - Catálogo público detectado\n" +
       "/catalogos - Resumen de catálogos públicos\n" +
       "/juegos nombre - Buscar un juego en los catálogos\n" +
-      "/probaralerta - Enviar un aviso de prueba a este chat" +
+      "/probaralerta - Enviar un aviso de prueba a este chat\\n" +
+      "/premium - Ver o contratar acceso Premium\\n" +
+      "/estadoacceso - Consultar tu acceso\\n" +
+      "/miid - Mostrar tu ID de Telegram" +
       "/juegos nombre - Buscar en catálogos públicos"
     );
     return;
