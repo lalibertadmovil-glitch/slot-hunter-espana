@@ -109,7 +109,75 @@ const CATALOGO = [
 
 // Comprueba si ha cambiado el PDF oficial de pagos de Bet365.
 // Esta función NO extrae los porcentajes RTP de los juegos.
+
 async function comprobarFuenteRTP(env) {
+  if (!env.RTP_DB) {
+    throw new Error("Falta configurar la base de datos RTP_DB");
+  }
+
+  const paginaUrl = "https://help.bet365.es/s/es-es/fair-payouts";
+  const respuesta = await fetch(paginaUrl);
+
+  if (!respuesta.ok) {
+    throw new Error("No se pudo consultar la página de Bet365");
+  }
+
+  const html = await respuesta.text();
+  const enlace = html.match(/href=["']([^"']+\.pdf[^"']*)["']/i);
+
+  if (!enlace) {
+    throw new Error("No se encontró el PDF oficial");
+  }
+
+  const pdfUrl = new URL(enlace[1], paginaUrl).href;
+  const pdf = await fetch(pdfUrl);
+
+  if (!pdf.ok) {
+    throw new Error("No se pudo descargar el PDF");
+  }
+
+  const contenido = await pdf.arrayBuffer();
+
+  const { text, totalPages } = await extractText(
+    new Uint8Array(contenido),
+    { mergePages: true }
+  );
+
+  if (typeof text !== "string" || text.trim().length === 0) {
+    throw new Error("El PDF no contiene texto extraíble");
+  }
+
+  if (text.length > 500000) {
+    throw new Error("El texto del PDF supera el límite de seguridad");
+  }
+
+  const hash = await crypto.subtle.digest("SHA-256", contenido);
+
+  const huella = Array.from(new Uint8Array(hash))
+    .map(byte => byte.toString(16).padStart(2, "0"))
+    .join("");
+
+  const clave = "bet365:rtp:pdf_hash";
+  const anterior = await env.RTP_DB.get(clave);
+
+  await env.RTP_DB.put("bet365:rtp:pdf_text", text);
+  await env.RTP_DB.put("bet365:rtp:pdf_hash", huella);
+  await env.RTP_DB.put("bet365:rtp:pdf_url", pdfUrl);
+  await env.RTP_DB.put(
+    "bet365:rtp:ultima_revision",
+    new Date().toISOString()
+  );
+
+  return {
+    cambiado: anterior !== null && anterior !== huella,
+    primeraRevision: anterior === null,
+    textoExtraido: true,
+    paginas: totalPages,
+    caracteres: text.length,
+    pdfUrl
+  };
+}
+
   if (!env.RTP_DB) {
     throw new Error("Falta configurar la base de datos RTP_DB");
   }
