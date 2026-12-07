@@ -690,6 +690,25 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(env, chatId, "Tu ID numérico de Telegram es: " + String(userId));
     return;
   }
+  if (comando === "/simularprueba") {
+    const adminId = String(env.ADMIN_CHAT_ID ?? "").trim();
+    if (!adminId || String(userId).trim() !== adminId) {
+      await enviarMensaje(env, chatId, "Este comando es solo para el administrador.");
+      return;
+    }
+    const usuarioSimulado = "simulacion:" + adminId;
+    const prueba = await iniciarPruebaGratis(env, usuarioSimulado);
+    const accesoSimulado = await obtenerAcceso(env, usuarioSimulado);
+    await enviarMensaje(env, chatId,
+      "🧪 SIMULACIÓN DE PRUEBA GRATUITA\\n\\n" +
+      "Usuario de prueba independiente: creado.\\n" +
+      "Acceso: " + (accesoSimulado.activo && accesoSimulado.tipo === "prueba" ? "ACTIVO" : "ERROR") + "\\n" +
+      "Duración configurada: 24 horas.\\n" +
+      "Caduca: " + new Date(prueba.expiraEn).toISOString() + "\\n\\n" +
+      "No se ha realizado ningún cobro ni se ha modificado tu acceso de administrador."
+    );
+    return;
+  }
   if (comando === "/start") {
     try { await iniciarPruebaGratis(env, userId); }
     catch (error) { console.error("No se pudo iniciar prueba:", error); }
