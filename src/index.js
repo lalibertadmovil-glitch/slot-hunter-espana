@@ -32,8 +32,8 @@ const OPERADORES_VERIFICADOS = [
     licenciaSingular: "Máquinas de azar",
     estadoLicencia: "verificada_en_ficha_oficial_DGOJ",
     fuenteLicencia: "https://www.ordenacionjuego.es/operadores-juego/operadores-licencia/operadores/betway-spain-sa",
-    catalogosPublicos: ["https://betway.es/es/es/casino"],
-    escaneoAutomatico: false
+    catalogosPublicos: ["https://betway.es/es/es/casino/slots"],
+    escaneoAutomatico: true
   }
 ];
 
@@ -412,13 +412,37 @@ async function escanearCasino777(env) {
 
 const ESCANEOS_ADICIONALES = [
   { slug: "fuegocasino", operador: "FuegoCasino España", url: "https://www.fuegocasino.es/slots", parser: "juega" },
-  { slug: "platincasino", operador: "PlatinCasino España", url: "https://www.platincasino.es/lista-de-juegos", parser: "resenas" }
+  { slug: "platincasino", operador: "PlatinCasino España", url: "https://www.platincasino.es/lista-de-juegos", parser: "resenas" },
+  { slug: "betway", operador: "Betway España", url: "https://betway.es/es/es/casino/slots", parser: "betwayRtp" }
 ];
 
 function extraerCatalogoAdicional(html, config) {
   const resultados = [];
   const vistos = new Set();
-  if (config.parser === "juega") {
+  if (config.parser === "betwayRtp") {
+    const filas = new RegExp("<tr\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/tr>", "gi");
+    let fila;
+    while ((fila = filas.exec(html)) !== null) {
+      const celdas = [...fila[1].matchAll(new RegExp("<t[dh]\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/t[dh]>", "gi"))]
+        .map(x => limpiarTextoHTML(x[1]));
+      if (celdas.length < 2) continue;
+      const nombre = celdas[0].trim();
+      const valor = celdas[1].match(new RegExp("([0-9]{2,3}(?:[.,][0-9]{1,3})?)\\\\s*%?"));
+      if (!valor || nombre.length < 3 || nombre.length > 90) continue;
+      const rtp = Number(valor[1].replace(",", "."));
+      if (!Number.isFinite(rtp) || rtp < 50 || rtp > 100) continue;
+      const clave = normalizarNombre(nombre);
+      if (!clave || vistos.has(clave)) continue;
+      vistos.add(clave);
+      resultados.push({
+        nombre, proveedor: null, urlJuego: null,
+        operador: config.operador, fuente: config.url,
+        fechaDeteccion: new Date().toISOString(),
+        rtp, rtpFuente: "tabla de RTP teórico publicada en la página pública de Betway España",
+        volatilidad: null, estado: "titulo_y_rtp_publicados_en_pagina_oficial"
+      });
+    }
+  } else if (config.parser === "juega") {
     const regex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     let m;
     while ((m = regex.exec(html)) !== null) {
@@ -517,7 +541,7 @@ async function escanearOperadorAdicional(env, config) {
     operador: config.operador, url: config.url, estadoHTTP: respuesta.status,
     fechaRevision: new Date().toISOString(), totalJuegosPaginaPublica: juegos.length,
     nuevasAltas: nuevos.length, cambiosProveedor: cambiosProveedor.length, juegos: juegos,
-    nota: config.parser === "juega" ? "Solo se extraen ejemplos destacados enlazados en el contenido editorial estático. La cuadrícula del catálogo se carga dinámicamente y no se ha podido leer completa; estos resultados no representan todo el catálogo. Disponibilidad por cuenta no confirmada." : "Títulos encontrados en la página pública de reseñas. No garantiza acceso para todas las cuentas. El RTP mostrado es el publicado en esa reseña y no equivale necesariamente al RTP configurado en la sesión de juego. Volatilidad no confirmada."
+    nota: config.parser === "juega" ? "Solo se extraen ejemplos destacados enlazados en el contenido editorial estático. La cuadrícula del catálogo se carga dinámicamente y no se ha podido leer completa; estos resultados no representan todo el catálogo. Disponibilidad por cuenta no confirmada." : config.parser === "betwayRtp" ? "Se extraen únicamente títulos y RTP teóricos que aparecen juntos en la tabla pública de Betway España. No representa el catálogo completo ni garantiza disponibilidad para todas las cuentas. Volatilidad no confirmada." : "Títulos encontrados en la página pública de reseñas. No garantiza acceso para todas las cuentas. El RTP mostrado es el publicado en esa reseña y no equivale necesariamente al RTP configurado en la sesión de juego. Volatilidad no confirmada."
   };
   await env.RTP_DB.put(clave, JSON.stringify(resultado));
   if (anterior && (nuevos.length || cambiosProveedor.length)) {
@@ -634,7 +658,8 @@ async function procesarMensaje(env, mensaje) {
       const resultado = await env.RTP_DB?.get("casino:" + config.slug + ":catalogo", "json");
       lineas.push(config.operador + ": " + (resultado ? resultado.totalJuegosPaginaPublica + " títulos detectados" : "pendiente de primera exploración"));
     }
-    lineas.push("Betway: pendiente de validar una página pública de listado de títulos.");
+    const betway = await env.RTP_DB?.get("casino:betway:catalogo", "json");
+    lineas.push("Betway: " + (betway ? betway.totalJuegosPaginaPublica + " títulos con RTP publicado" : "pendiente de primera exploración"));
     await enviarMensaje(env, chatId, "🎰 CATÁLOGOS PÚBLICOS\\n\\n" + lineas.join("\\n") + "\\n\\nLos títulos detectados no garantizan disponibilidad para todas las cuentas. RTP y volatilidad solo se muestran cuando hay una fuente específica.");
     return;
   }
@@ -908,7 +933,7 @@ export default {
       const resultados = await escanearOperadoresAdicionales(env, true);
       return Response.json({
         resultados,
-        nota: "FuegoCasino y PlatinCasino se exploran por separado. Betway queda pendiente: no se ha validado una página pública de listado de títulos."
+        nota: "Se exploran las páginas públicas de FuegoCasino, PlatinCasino y Betway. Betway solo aporta los títulos que aparecen en su tabla pública de RTP; no es su catálogo completo."
       });
     }
 
