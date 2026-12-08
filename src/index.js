@@ -1306,7 +1306,9 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(env, chatId,
       "📊 COMPARADOR RTP — " + juego.nombre + "\n\n" +
       (lineas.length ? lineas.join("\n") : "No hay RTP publicado por operador para este título.") +
-      "\n\nFuentes: " + ((juego.fuentes || []).join(", ") || "No disponible") +\n      " — Revisado: " + ((juego.fechasVerificacion || []).map(x => x.operador + " " + x.fecha).join("; ") || "fecha no disponible") +\n      "\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
+      "\n\nFuentes: " + ((juego.fuentes || []).join(", ") || "No disponible") +
+      " — Revisado: " + ((juego.fechasVerificacion || []).map(x => x.operador + " " + x.fecha).join("; ") || "fecha no disponible") +
+      "\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
       "\n\nLos valores publicados pueden corresponder a una configuración concreta y no garantizan el RTP de cada sesión. Fuente y fecha deben comprobarse en cada ficha."
     );
     return;
