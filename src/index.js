@@ -255,6 +255,37 @@ function esRutaAdminAutorizada(request, env) {
   return Boolean(esperado && recibido === "Bearer " + esperado);
 }
 
+async function guardarHistorialCambios(env, operador, cambios) {
+  if (!env.RTP_DB || !Array.isArray(cambios) || cambios.length === 0) return;
+  for (const cambio of cambios) {
+    const claveJuego = normalizarNombre(cambio.nombre);
+    if (!claveJuego) continue;
+    const key = "historial:juego:" + claveJuego;
+    const historial = await env.RTP_DB.get(key, "json") || [];
+    historial.push({
+      operador,
+      tipo: cambio.tipo,
+      nombre: cambio.nombre,
+      anterior: cambio.anterior ?? null,
+      actual: cambio.actual ?? null,
+      fecha: new Date().toISOString()
+    });
+    await env.RTP_DB.put(key, JSON.stringify(historial.slice(-30)), { expirationTtl: 31536000 });
+  }
+}
+
+async function contarClavesKV(env, prefix) {
+  let total = 0;
+  let cursor;
+  for (let pagina = 0; pagina < 5; pagina++) {
+    const resultado = await env.RTP_DB.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) });
+    total += resultado.keys?.length || 0;
+    if (resultado.list_complete || !resultado.cursor) break;
+    cursor = resultado.cursor;
+  }
+  return total;
+}
+
 async function telegram(env, method, data) {
   const response = await fetch(
     `${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
@@ -580,6 +611,11 @@ async function escanearCasino777(env) {
     return previo && previo.proveedor !== juego.proveedor;
   });
 
+  await guardarHistorialCambios(env, "Casino777 España", [
+    ...nuevos.map(j => ({ tipo: "alta", nombre: j.nombre, actual: { proveedor: j.proveedor } })),
+    ...cambiosProveedor.map(j => ({ tipo: "cambio_proveedor", nombre: j.nombre, anterior: previos.get(normalizarNombre(j.nombre))?.proveedor, actual: j.proveedor }))
+  ]);
+
   const resultado = {
     operador: "Casino777 España",
     url: URL_CASINO777,
@@ -755,6 +791,11 @@ async function escanearOperadorAdicional(env, config) {
     const previo = previos.get(normalizarNombre(j.nombre));
     return previo && previo.rtp != null && j.rtp != null && Number(previo.rtp) !== Number(j.rtp);
   });
+  await guardarHistorialCambios(env, config.operador, [
+    ...nuevos.map(j => ({ tipo: "alta", nombre: j.nombre, actual: { proveedor: j.proveedor, rtp: j.rtp } })),
+    ...cambiosProveedor.map(j => ({ tipo: "cambio_proveedor", nombre: j.nombre, anterior: previos.get(normalizarNombre(j.nombre))?.proveedor, actual: j.proveedor })),
+    ...cambiosRtp.map(j => ({ tipo: "cambio_rtp", nombre: j.nombre, anterior: previos.get(normalizarNombre(j.nombre))?.rtp, actual: j.rtp }))
+  ]);
   const resultado = {
     operador: config.operador, url: config.url, estadoHTTP: respuesta.status,
     fechaRevision: new Date().toISOString(), totalJuegosPaginaPublica: juegos.length,
@@ -1083,6 +1124,142 @@ async function procesarMensaje(env, mensaje) {
       "No predice cuándo pagará una máquina. " +
       "Cada partida tiene un resultado independiente.\n\n" +
       "No se mostrarán como confirmados RTP o volatilidades sin fuentes fiables."
+    );
+    return;
+  }
+
+  const clavePausa = "responsable:pausa:" + String(userId);
+  const pausaActiva = await env.RTP_DB?.get(clavePausa, "json");
+  const comandosPermitidosEnPausa = ["/responsable", "/pausa", "/ayuda", "/terms", "/paysupport", "/start"];
+  if (pausaActiva?.hasta > Date.now() && !comandosPermitidosEnPausa.includes(comando)) {
+    await enviarMensaje(env, chatId,
+      "⏸️ Tienes activada una pausa voluntaria hasta " +
+      new Date(pausaActiva.hasta).toLocaleString("es-ES", { timeZone: "Europe/Madrid" }) +
+      ". Durante ese periodo no atenderé búsquedas ni consultas de tragamonedas. Usa /responsable para ver recursos de ayuda."
+    );
+    return;
+  }
+
+  if (comando === "/pausa") {
+    const horas = Number(texto.split(/\\s+/)[1] || 24);
+    if (!Number.isInteger(horas) || horas < 1 || horas > 168) {
+      await enviarMensaje(env, chatId, "Usa /pausa [horas], entre 1 y 168. Si no indicas duración, se activa durante 24 horas.");
+      return;
+    }
+    const hasta = Date.now() + horas * 60 * 60 * 1000;
+    await env.RTP_DB.put(clavePausa, JSON.stringify({ inicio: Date.now(), hasta, horas }));
+    await enviarMensaje(env, chatId, "⏸️ Pausa voluntaria activada durante " + horas + " horas. No recibirás respuestas sobre tragamonedas hasta que termine.");
+    return;
+  }
+
+  if (comando === "/responsable") {
+    await enviarMensaje(env, chatId,
+      "🛡️ JUEGO RESPONSABLE\\n\\n" +
+      "Slot Hot es una herramienta informativa: no predice premios ni recomienda recuperar pérdidas. Puedes activar una pausa con /pausa 24 (entre 1 y 168 horas).\\n\\n" +
+      "Si jugar deja de ser una actividad de ocio o te causa problemas, detente y busca ayuda. En España puedes consultar los recursos oficiales de la DGOJ y el servicio de ayuda 024 no es un servicio específico de juego; para orientación sobre juego problemático consulta FEJAR: https://fejar.org/ .\\n\\n" +
+      "Registro de Autoprohibidos del Juego (RGIAJ): información oficial en https://www.ordenacionjuego.es/ . La inscripción impide el acceso a operadores sujetos al registro.\\n\\n" +
+      "La pausa del bot no sustituye la autoexclusión oficial ni los límites de los operadores."
+    );
+    return;
+  }
+
+  if (comando === "/licencia") {
+    const lineas = OPERADORES_VERIFICADOS.map(o =>
+      "• " + o.nombre + " — " + o.licenciaSingular + " (" + o.estadoLicencia + ")\\n  " + o.fuenteLicencia
+    );
+    await enviarMensaje(env, chatId,
+      "🏛️ COMPROBACIÓN DGOJ\\n\\n" + lineas.join("\\n\\n") +
+      "\\n\\nEste registro del bot es parcial y no representa todos los operadores autorizados en España. Consulta siempre la ficha y los dominios vigentes en el registro oficial: " + URL_DGOJ_REGISTRO
+    );
+    return;
+  }
+
+  if (comando === "/historial") {
+    const termino = texto.slice("/historial".length).trim();
+    if (termino.length < 2) {
+      await enviarMensaje(env, chatId, "Indica un título. Ejemplo: /historial Starburst");
+      return;
+    }
+    const historial = await env.RTP_DB?.get("historial:juego:" + normalizarNombre(termino), "json") || [];
+    const lineas = historial.slice(-10).reverse().map(x =>
+      "• " + new Date(x.fecha).toLocaleString("es-ES", { timeZone: "Europe/Madrid" }) +
+      " — " + x.operador + " — " + x.tipo +
+      (x.anterior != null ? "\\n  Antes: " + JSON.stringify(x.anterior) : "") +
+      (x.actual != null ? "\\n  Ahora: " + JSON.stringify(x.actual) : "")
+    );
+    await enviarMensaje(env, chatId,
+      "🕘 HISTORIAL — " + termino + "\\n\\n" +
+      (lineas.length ? lineas.join("\\n\\n") : "No hay cambios históricos guardados para ese título.") +
+      "\\n\\nEl historial empieza a acumularse desde que esta función esté activa."
+    );
+    return;
+  }
+
+  if (comando === "/buscar") {
+    const partes = texto.slice("/buscar".length).trim().split(/\\s+/).filter(Boolean);
+    let rtpMin = null, casino = "", proveedor = "";
+    const termino = [];
+    for (const parte of partes) {
+      const rtpMatch = parte.match(/^rtp>=([0-9]{1,3}(?:[.,][0-9]+)?)$/i);
+      const casinoMatch = parte.match(/^casino=(.+)$/i);
+      const proveedorMatch = parte.match(/^proveedor=(.+)$/i);
+      if (rtpMatch) rtpMin = Number(rtpMatch[1].replace(",", "."));
+      else if (casinoMatch) casino = casinoMatch[1].toLowerCase();
+      else if (proveedorMatch) proveedor = proveedorMatch[1].toLowerCase();
+      else termino.push(parte);
+    }
+    if (rtpMin !== null && (!Number.isFinite(rtpMin) || rtpMin < 50 || rtpMin > 100)) {
+      await enviarMensaje(env, chatId, "El filtro RTP debe estar entre 50 y 100. Ejemplo: /buscar rtp>=96 casino=betway");
+      return;
+    }
+    const catalogo = await obtenerCatalogoUnificado(env);
+    const q = normalizarNombre(termino.join(" "));
+    const resultados = catalogo.filter(j =>
+      (!q || normalizarNombre(j.nombre).includes(q)) &&
+      (!casino || (j.operadores || []).some(x => x.toLowerCase().includes(casino))) &&
+      (!proveedor || (j.proveedores || []).some(x => x.toLowerCase().includes(proveedor))) &&
+      (rtpMin === null || (j.rtpsPublicados || []).some(x => Number(x.valor) >= rtpMin))
+    ).slice(0, 10);
+    const lineas = resultados.map((j, i) =>
+      (i + 1) + ". " + j.nombre + "\\n   Casinos: " + (j.operadores || []).join(", ") +
+      "\\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
+      "\\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado")
+    );
+    await enviarMensaje(env, chatId,
+      "🔎 BÚSQUEDA AVANZADA\\n\\n" +
+      (lineas.length ? lineas.join("\\n\\n") : "No hay coincidencias con esos filtros.") +
+      "\\n\\nVolatilidad no se usa como filtro porque no está confirmada de forma consistente en los catálogos de operadores."
+    );
+    return;
+  }
+
+  if (comando === "/adminpanel") {
+    const accesoAdmin = await obtenerAcceso(env, userId);
+    if (accesoAdmin.tipo !== "admin") {
+      await enviarMensaje(env, chatId, "Este panel es solo para el administrador.");
+      return;
+    }
+    const [premium, pruebas, estado, chats] = await Promise.all([
+      contarClavesKV(env, "premium:usuario:"),
+      contarClavesKV(env, "premium:prueba:"),
+      obtenerEstado(env),
+      env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json")
+    ]);
+    const casino = await env.RTP_DB.get(CLAVE_CASINO777, "json");
+    const lineas = [];
+    for (const cfg of ESCANEOS_ADICIONALES) {
+      const dato = await env.RTP_DB.get("casino:" + cfg.slug + ":catalogo", "json");
+      lineas.push(cfg.operador + ": " + (dato?.totalJuegosPaginaPublica ?? "sin datos") + " — " + (dato?.fechaRevision || "sin revisión"));
+    }
+    await enviarMensaje(env, chatId,
+      "🧰 PANEL ADMIN SLOT HOT\\n\\n" +
+      "Suscripciones Premium registradas: " + premium + "\\n" +
+      "Pruebas gratuitas registradas: " + pruebas + "\\n" +
+      "Chats de alertas: " + (Array.isArray(chats) ? chats.length : 0) + "\\n" +
+      "Catálogo ToolsGambling: " + (estado?.siguienteOffset || 0) + "/" + (estado?.totalFuente || "?") + " — " + (estado?.completado ? "completo" : "pendiente") + "\\n" +
+      "Casino777: " + (casino?.totalJuegosCatalogoPublico ?? "sin datos") + " — " + (casino?.fechaRevision || "sin revisión") + "\\n" +
+      lineas.join("\\n") +
+      "\\n\\nEl panel muestra métricas de KV disponibles; no incluye métricas de entrega de Telegram ni errores históricos que aún no estén instrumentados."
     );
     return;
   }
