@@ -1,4 +1,5 @@
 name: Validate Worker
+# Safety gate: syntax and dry-run build only; never deploy from CI.
 
 on:
   push:
