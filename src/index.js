@@ -1251,13 +1251,49 @@ async function procesarMensaje(env, mensaje) {
       return;
     }
     const catalogo = await obtenerCatalogoUnificado(env);
-    const q = normalizarNombre(termino.join(" "));
-    const resultados = catalogo.filter(j =>
-      (!q || normalizarNombre(j.nombre).includes(q)) &&
-      (!casino || (j.operadores || []).some(x => x.toLowerCase().includes(casino))) &&
-      (!proveedor || (j.proveedores || []).some(x => x.toLowerCase().includes(proveedor))) &&
-      (rtpMin === null || (j.rtpsPublicados || []).some(x => Number(x.valor) >= rtpMin))
-    ).slice(0, 10);
+    const consulta = termino.join(" ").trim();
+    const normalizarTokens = valor => String(valor || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\\u0300-\\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim()
+      .split(/\\s+/)
+      .filter(Boolean);
+    const tokensConsulta = normalizarTokens(consulta);
+    const claveConsulta = tokensConsulta.join("");
+    const puntuarNombre = nombre => {
+      if (!tokensConsulta.length) return 1;
+      const tokensNombre = normalizarTokens(nombre);
+      const claveNombre = tokensNombre.join("");
+      if (claveNombre === claveConsulta) return 1000;
+      // Coincidencia de frase por palabras completas; evita que "twin"
+      // coincida por accidente con "twinspinner".
+      for (let i = 0; i <= tokensNombre.length - tokensConsulta.length; i++) {
+        if (tokensConsulta.every((token, j) => tokensNombre[i + j] === token)) return 800;
+      }
+      // Permite escribir "twinspin" cuando el catálogo publica "Twin Spin",
+      // pero solo si coincide la concatenación completa de palabras.
+      for (let i = 0; i < tokensNombre.length; i++) {
+        let acumulado = "";
+        for (let j = i; j < tokensNombre.length && acumulado.length < claveConsulta.length; j++) {
+          acumulado += tokensNombre[j];
+          if (acumulado === claveConsulta) return 750;
+        }
+      }
+      return 0;
+    };
+    const resultados = catalogo
+      .map(j => ({ juego: j, puntuacion: puntuarNombre(j.nombre) }))
+      .filter(x =>
+        x.puntuacion > 0 &&
+        (!casino || (x.juego.operadores || []).some(v => v.toLowerCase().includes(casino))) &&
+        (!proveedor || (x.juego.proveedores || []).some(v => v.toLowerCase().includes(proveedor))) &&
+        (rtpMin === null || (x.juego.rtpsPublicados || []).some(v => Number(v.valor) >= rtpMin))
+      )
+      .sort((a, b) => b.puntuacion - a.puntuacion || a.juego.nombre.localeCompare(b.juego.nombre, "es"))
+      .slice(0, 10)
+      .map(x => x.juego);
     const lineas = resultados.map((j, i) =>
       (i + 1) + ". " + j.nombre + "\n   Casinos: " + (j.operadores || []).join(", ") +
       "\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
