@@ -1137,7 +1137,7 @@ async function procesarMensaje(env, mensaje) {
 
   const clavePausa = "responsable:pausa:" + String(userId);
   const pausaActiva = await env.RTP_DB?.get(clavePausa, "json");
-  const comandosPermitidosEnPausa = ["/responsable", "/pausa", "/ayuda", "/terms", "/paysupport", "/start"];
+  const comandosPermitidosEnPausa = ["/responsable", "/pausa", "/ayuda", "/terms", "/paysupport", "/start", "/premium", "/estadoacceso", "/cancelarpremium", "/reactivarpremium", "/adminpanel", "/licencia"];
   if (pausaActiva?.hasta > Date.now() && !comandosPermitidosEnPausa.includes(comando)) {
     await enviarMensaje(env, chatId,
       "⏸️ Tienes activada una pausa voluntaria hasta " +
