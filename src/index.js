@@ -249,6 +249,12 @@ async function procesarPreCheckout(env, query) {
 }
 
 
+function esRutaAdminAutorizada(request, env) {
+  const esperado = String(env.TELEGRAM_WEBHOOK_SECRET || "");
+  const recibido = String(request.headers.get("Authorization") || "");
+  return Boolean(esperado && recibido === "Bearer " + esperado);
+}
+
 async function telegram(env, method, data) {
   const response = await fetch(
     `${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
@@ -820,6 +826,45 @@ async function obtenerCatalogoUnificado(env) {
   return [...porNombre.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
 }
 
+async function enviarRankingDiario(env) {
+  if (!env.IGAMING_API_KEY || !env.RTP_DB) return;
+  const partes = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const reloj = Object.fromEntries(partes.map((p) => [p.type, p.value]));
+  if (reloj.hour !== '09' || Number(reloj.minute) > 10) return;
+  const fecha = reloj.year + '-' + reloj.month + '-' + reloj.day;
+  const chats = await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, 'json') || [];
+  if (!Array.isArray(chats) || chats.length === 0) return;
+  const pendientes = [];
+  for (const chatId of chats) {
+    const claveEnvio = 'ranking:demanda:enviado:' + fecha + ':' + String(chatId);
+    if (!(await env.RTP_DB.get(claveEnvio))) pendientes.push({ chatId, claveEnvio });
+  }
+  if (pendientes.length === 0) return;
+  const url = 'https://i-gaming.tools/api/v1/demand/?by=slot&country=ES&ordering=-volume_12m&page_size=5';
+  const respuesta = await fetch(url, { headers: { Authorization: 'Token ' + env.IGAMING_API_KEY, Accept: 'application/json' } });
+  const datos = await respuesta.json();
+  if (!respuesta.ok) throw new Error('iGaming Tools HTTP ' + respuesta.status + ': ' + String(datos.detail || datos.error || 'respuesta no válida').slice(0, 180));
+  if (datos?.meta?.by !== 'slot' || datos?.meta?.country !== 'ES' || !Array.isArray(datos.results)) throw new Error('Respuesta de demanda inesperada para el mercado ES');
+  const top = datos.results.slice(0, 5).filter((fila) => fila?.slot?.name && Number.isFinite(Number(fila.volume_12m)));
+  if (top.length !== 5) throw new Error('La fuente no ha devuelto cinco slots válidas para España');
+  const ventana = datos.meta.window ? datos.meta.window.start + ' a ' + datos.meta.window.end : 'últimos 12 meses';
+  const captura = datos.meta.coverage?.computed_at ? new Date(datos.meta.coverage.computed_at).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' }) : 'no indicada por la fuente';
+  const lineas = top.map((fila, i) => {
+    const proveedor = fila.slot.provider?.name || 'Proveedor no indicado';
+    return (i + 1) + '. ' + fila.slot.name + ' — ' + proveedor + '\n   Demanda de búsqueda (12 meses): ' + Number(fila.volume_12m).toLocaleString('es-ES');
+  });
+  const mensaje = '🔥 SLOT HOT ESPAÑA — TOP 5 POR DEMANDA\n' + '🇪🇸 Mercado: España\n' + '📊 Periodo medido: ' + ventana + '\n' + '🕒 Última captura de la fuente: ' + captura + '\n\n' + lineas.join('\n\n') + '\n\n' + 'Fuente: iGaming Tools (i-gaming.tools).\n' + 'Ranking por volumen de búsquedas agregado; no representa partidas jugadas hoy, RTP ni probabilidades de ganar.';
+  for (const destino of pendientes) {
+    try {
+      await enviarMensaje(env, destino.chatId, mensaje);
+      await env.RTP_DB.put(destino.claveEnvio, '1', { expirationTtl: 1209600 });
+    } catch (error) {
+      console.error('No se pudo enviar el ranking diario a ' + String(destino.chatId) + ':', error);
+    }
+  }
+}
+__name(enviarRankingDiario, 'enviarRankingDiario');
+
 async function procesarMensaje(env, mensaje) {
   if (!mensaje?.chat?.id) return;
   if (mensaje.refunded_payment) {
@@ -1038,6 +1083,64 @@ async function procesarMensaje(env, mensaje) {
       "No predice cuándo pagará una máquina. " +
       "Cada partida tiene un resultado independiente.\n\n" +
       "No se mostrarán como confirmados RTP o volatilidades sin fuentes fiables."
+    );
+    return;
+  }
+
+  if (comando === "/comparar") {
+    const termino = texto.slice("/comparar".length).trim();
+    if (termino.length < 2) {
+      await enviarMensaje(env, chatId, "Indica el nombre de una tragamonedas. Ejemplo: /comparar Starburst");
+      return;
+    }
+    const catalogo = await obtenerCatalogoUnificado(env);
+    const clave = normalizarNombre(termino);
+    const juego = catalogo.find(j => normalizarNombre(j.nombre) === clave);
+    if (!juego) {
+      await enviarMensaje(env, chatId, "No encuentro ese título en los catálogos públicos rastreados. Prueba /juegos " + termino);
+      return;
+    }
+    const valores = juego.rtpsPublicados || [];
+    const lineas = valores.map(x => "• " + x.operador + ": " + x.valor + "% (" + x.tipo + ")");
+    await enviarMensaje(env, chatId,
+      "📊 COMPARADOR RTP — " + juego.nombre + "\\n\\n" +
+      (lineas.length ? lineas.join("\\n") : "No hay RTP publicado por operador para este título.") +
+      "\\n\\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
+      "\\n\\nLos valores publicados pueden corresponder a una configuración concreta y no garantizan el RTP de cada sesión. Fuente y fecha deben comprobarse en cada ficha."
+    );
+    return;
+  }
+
+  if (comando === "/rankingcasinos") {
+    const catalogo = await obtenerCatalogoUnificado(env);
+    const acumulado = new Map();
+    for (const juego of catalogo) {
+      for (const dato of juego.rtpsPublicados || []) {
+        if (!Number.isFinite(Number(dato.valor))) continue;
+        if (!acumulado.has(dato.operador)) acumulado.set(dato.operador, new Map());
+        acumulado.get(dato.operador).set(normalizarNombre(juego.nombre), Number(dato.valor));
+      }
+    }
+    const ranking = [...acumulado.entries()]
+      .map(([operador, juegos]) => ({
+        operador,
+        muestra: juegos.size,
+        media: [...juegos.values()].reduce((a, b) => a + b, 0) / juegos.size
+      }))
+      .filter(x => x.muestra >= 3)
+      .sort((a, b) => b.media - a.media);
+    if (ranking.length < 2) {
+      await enviarMensaje(env, chatId,
+        "🏛️ RANKING RTP DE OPERADORES\\n\\nTodavía no hay datos comparables suficientes para publicar un Top 5 fiable. Se necesitan al menos 3 títulos con RTP publicado por operador y datos de 2 operadores como mínimo.\\n\\nNo se rellenan huecos con RTP internacional ni con estimaciones."
+      );
+      return;
+    }
+    const lineas = ranking.slice(0, 5).map((x, i) =>
+      (i + 1) + ". " + x.operador + " — media " + x.media.toFixed(2) + "% (" + x.muestra + " juegos)"
+    );
+    await enviarMensaje(env, chatId,
+      "🏛️ TOP OPERADORES POR RTP PUBLICADO\\n\\n" + lineas.join("\\n") +
+      "\\n\\nMuestra parcial de títulos con RTP visible en páginas públicas. No mide cuánto paga el casino en general, no equivale a RTP configurado para todas las cuentas y no predice resultados. Solo se mostrará cuando haya al menos 3 títulos por operador y 2 operadores comparables."
     );
     return;
   }
@@ -1311,6 +1414,16 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    const rutasAdministrativas = new Set([
+      "/setup",
+      "/kv-test",
+      "/casino777-escanear",
+      "/operadores-escanear"
+    ]);
+    if (rutasAdministrativas.has(url.pathname) && !esRutaAdminAutorizada(request, env)) {
+      return new Response("No autorizado", { status: 401 });
+    }
+
     if (request.method === "GET" && url.pathname === "/") {
       return new Response("SLOT HOT ESPAÑA activo");
     }
@@ -1513,6 +1626,8 @@ export default {
             nuevasAltas: resultado.nuevasAltasCatalogo
           });
         }
+
+        await enviarRankingDiario(env);
       } catch (error) {
         console.error("Error en tarea automática:", error);
       }
