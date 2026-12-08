@@ -1361,7 +1361,7 @@ async function procesarMensaje(env, mensaje) {
       web = await buscarGoogleGemini(env, consulta + (casino ? " casino " + casino : "") + (proveedor ? " proveedor " + proveedor : ""));
     } catch (error) {
       console.error("Error en búsqueda web Google:", error);
-      errorWeb = "Google no está disponible en este momento; se muestran los resultados del catálogo local.";
+      errorWeb = "Google no está disponible: " + String(error?.message || error || "error desconocido").slice(0, 240) + ". Se muestran los resultados del catálogo local.";
     }
     const secciones = [];
     secciones.push("🔎 CATÁLOGO SLOT HOT — " + resultados.length + " coincidencia(s)" + (resultados.length ? " · página " + pagina + "/" + totalPaginas : ""));
