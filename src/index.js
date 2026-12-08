@@ -249,6 +249,47 @@ async function procesarPreCheckout(env, query) {
 }
 
 
+function esRutaAdminAutorizada(request, env) {
+  const esperado = String(env.TELEGRAM_WEBHOOK_SECRET || "");
+  const recibido = String(request.headers.get("Authorization") || "");
+  return Boolean(esperado && recibido === "Bearer " + esperado);
+}
+
+async function guardarHistorialCambios(env, operador, cambios) {
+  if (!env.RTP_DB || !Array.isArray(cambios) || cambios.length === 0) return;
+  for (const cambio of cambios) {
+    const claveJuego = normalizarNombre(cambio.nombre);
+    if (!claveJuego) continue;
+    const key = "historial:juego:" + claveJuego;
+    const historial = await env.RTP_DB.get(key, "json") || [];
+    const evento = {
+      operador,
+      tipo: cambio.tipo,
+      nombre: cambio.nombre,
+      anterior: cambio.anterior ?? null,
+      actual: cambio.actual ?? null,
+      fecha: new Date().toISOString()
+    };
+    historial.push(evento);
+    await env.RTP_DB.put(key, JSON.stringify(historial.slice(-30)), { expirationTtl: 31536000 });
+    const resumen = await env.RTP_DB.get("historial:resumen:reciente", "json") || [];
+    resumen.push(evento);
+    await env.RTP_DB.put("historial:resumen:reciente", JSON.stringify(resumen.slice(-200)), { expirationTtl: 7776000 });
+  }
+}
+
+async function contarClavesKV(env, prefix) {
+  let total = 0;
+  let cursor;
+  for (let pagina = 0; pagina < 5; pagina++) {
+    const resultado = await env.RTP_DB.list({ prefix, limit: 1000, ...(cursor ? { cursor } : {}) });
+    total += resultado.keys?.length || 0;
+    if (resultado.list_complete || !resultado.cursor) break;
+    cursor = resultado.cursor;
+  }
+  return total;
+}
+
 async function telegram(env, method, data) {
   const response = await fetch(
     `${TELEGRAM_API}/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,
@@ -574,6 +615,11 @@ async function escanearCasino777(env) {
     return previo && previo.proveedor !== juego.proveedor;
   });
 
+  await guardarHistorialCambios(env, "Casino777 España", [
+    ...nuevos.map(j => ({ tipo: "alta", nombre: j.nombre, actual: { proveedor: j.proveedor } })),
+    ...cambiosProveedor.map(j => ({ tipo: "cambio_proveedor", nombre: j.nombre, anterior: previos.get(normalizarNombre(j.nombre))?.proveedor, actual: j.proveedor }))
+  ]);
+
   const resultado = {
     operador: "Casino777 España",
     url: URL_CASINO777,
@@ -749,6 +795,11 @@ async function escanearOperadorAdicional(env, config) {
     const previo = previos.get(normalizarNombre(j.nombre));
     return previo && previo.rtp != null && j.rtp != null && Number(previo.rtp) !== Number(j.rtp);
   });
+  await guardarHistorialCambios(env, config.operador, [
+    ...nuevos.map(j => ({ tipo: "alta", nombre: j.nombre, actual: { proveedor: j.proveedor, rtp: j.rtp } })),
+    ...cambiosProveedor.map(j => ({ tipo: "cambio_proveedor", nombre: j.nombre, anterior: previos.get(normalizarNombre(j.nombre))?.proveedor, actual: j.proveedor })),
+    ...cambiosRtp.map(j => ({ tipo: "cambio_rtp", nombre: j.nombre, anterior: previos.get(normalizarNombre(j.nombre))?.rtp, actual: j.rtp }))
+  ]);
   const resultado = {
     operador: config.operador, url: config.url, estadoHTTP: respuesta.status,
     fechaRevision: new Date().toISOString(), totalJuegosPaginaPublica: juegos.length,
@@ -797,11 +848,11 @@ async function escanearOperadoresAdicionales(env, forzar = false) {
 
 async function obtenerCatalogoUnificado(env) {
   const porNombre = new Map();
-  const agregar = (juego, operador, fuente) => {
+  const agregar = (juego, operador, fuente, fechaRevision) => {
     const nombre = String(juego?.nombre || "").trim();
     const clave = normalizarNombre(nombre);
     if (!clave) return;
-    if (!porNombre.has(clave)) porNombre.set(clave, { nombre, proveedores: [], operadores: [], rtpsPublicados: [], volatilidad: null, fuentes: [] });
+    if (!porNombre.has(clave)) porNombre.set(clave, { nombre, proveedores: [], operadores: [], rtpsPublicados: [], volatilidad: null, fuentes: [], fechasVerificacion: [] });
     const item = porNombre.get(clave);
     if (juego.proveedor && !item.proveedores.includes(juego.proveedor)) item.proveedores.push(juego.proveedor);
     if (!item.operadores.includes(operador)) item.operadores.push(operador);
@@ -810,14 +861,69 @@ async function obtenerCatalogoUnificado(env) {
       if (!item.rtpsPublicados.some(x => x.operador === dato.operador && x.valor === dato.valor)) item.rtpsPublicados.push(dato);
     }
     if (fuente && !item.fuentes.includes(fuente)) item.fuentes.push(fuente);
+    if (fechaRevision && !item.fechasVerificacion.some(x => x.operador === operador && x.fecha === fechaRevision)) {
+      item.fechasVerificacion.push({ operador, fecha: fechaRevision });
+    }
   };
   const casino = await env.RTP_DB.get(CLAVE_CASINO777, "json");
-  for (const juego of casino?.juegosCatalogo || []) agregar(juego, "Casino777 España", juego.fuente || URL_CASINO777);
+  for (const juego of casino?.juegosCatalogo || []) agregar(juego, "Casino777 España", juego.fuente || URL_CASINO777, casino?.fechaRevision);
   for (const config of ESCANEOS_ADICIONALES) {
     const datos = await env.RTP_DB.get("casino:" + config.slug + ":catalogo", "json");
-    for (const juego of datos?.juegos || []) agregar(juego, config.operador, juego.fuente || config.url);
+    for (const juego of datos?.juegos || []) agregar(juego, config.operador, juego.fuente || config.url, datos?.fechaRevision);
   }
   return [...porNombre.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+}
+
+async function enviarRankingDiario(env, opciones = {}) {
+  if (!env.IGAMING_API_KEY || !env.RTP_DB) {
+    if (opciones.forzar) throw new Error('Falta IGAMING_API_KEY o RTP_DB');
+    return;
+  }
+  const partes = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+  const reloj = Object.fromEntries(partes.map((p) => [p.type, p.value]));
+  if (!opciones.forzar && (reloj.hour !== '09' || Number(reloj.minute) > 10)) return;
+  const fecha = reloj.year + '-' + reloj.month + '-' + reloj.day;
+  const chats = opciones.chatId ? [String(opciones.chatId)] : await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, 'json') || [];
+  if (!Array.isArray(chats) || chats.length === 0) return;
+  const pendientes = [];
+  for (const chatId of chats) {
+    const claveEnvio = 'ranking:demanda:enviado:' + fecha + ':' + String(chatId);
+    if (opciones.forzar || !(await env.RTP_DB.get(claveEnvio))) pendientes.push({ chatId, claveEnvio });
+  }
+  if (pendientes.length === 0) return;
+  const url = 'https://i-gaming.tools/api/v1/demand/?by=slot&country=ES&ordering=-volume_12m&page_size=5';
+  const respuesta = await fetch(url, { headers: { Authorization: 'Token ' + env.IGAMING_API_KEY, Accept: 'application/json' } });
+  const datos = await respuesta.json();
+  if (!respuesta.ok) throw new Error('iGaming Tools HTTP ' + respuesta.status + ': ' + String(datos.detail || datos.error || 'respuesta no válida').slice(0, 180));
+  if (datos?.meta?.by !== 'slot' || datos?.meta?.country !== 'ES' || !Array.isArray(datos.results)) throw new Error('Respuesta de demanda inesperada para el mercado ES');
+  const top = datos.results.slice(0, 5).filter((fila) => fila?.slot?.name && Number.isFinite(Number(fila.volume_12m)));
+  if (top.length !== 5) throw new Error('La fuente no ha devuelto cinco slots válidas para España');
+  const ventana = datos.meta.window ? datos.meta.window.start + ' a ' + datos.meta.window.end : 'últimos 12 meses';
+  const captura = datos.meta.coverage?.computed_at ? new Date(datos.meta.coverage.computed_at).toLocaleString('es-ES', { timeZone: 'Europe/Madrid' }) : 'no indicada por la fuente';
+  const lineas = top.map((fila, i) => {
+    const proveedor = fila.slot.provider?.name || 'Proveedor no indicado';
+    return (i + 1) + '. ' + fila.slot.name + ' — ' + proveedor + '\n   Demanda de búsqueda (12 meses): ' + Number(fila.volume_12m).toLocaleString('es-ES');
+  });
+  const recientes = await env.RTP_DB.get('historial:resumen:reciente', 'json') || [];
+  const desde = Date.now() - 24 * 60 * 60 * 1000;
+  const cambios24h = Array.isArray(recientes) ? recientes.filter(x => new Date(x.fecha).getTime() >= desde) : [];
+  const resumenCambios = cambios24h.slice(-12).map(x =>
+    (x.tipo === 'alta' ? '🆕 ' : x.tipo === 'cambio_rtp' ? '📊 ' : '🔄 ') +
+    x.nombre + ' — ' + x.operador + (x.tipo === 'cambio_rtp' ? ': ' + x.anterior + '% → ' + x.actual + '%' : '')
+  );
+  const seccionCambios = cambios24h.length
+    ? '\n\n📡 CAMBIOS DETECTADOS EN LAS ÚLTIMAS 24 H\n' + resumenCambios.join('\n')
+    : '\n\n📡 Sin altas ni cambios de RTP/proveedor registrados en las últimas 24 horas.';
+  const mensaje = '🔥 SLOT HOT ESPAÑA — TOP 5 POR DEMANDA\n' + '🇪🇸 Mercado: España\n' + '📊 Periodo medido: ' + ventana + '\n' + '🕒 Última captura de la fuente: ' + captura + '\n\n' + lineas.join('\n\n') + seccionCambios + '\n\n' + 'Fuente: iGaming Tools (i-gaming.tools).\n' + 'Ranking por volumen de búsquedas agregado; no representa partidas jugadas hoy, RTP ni probabilidades de ganar.';
+  for (const destino of pendientes) {
+    try {
+      await enviarMensaje(env, destino.chatId, mensaje);
+      if (!opciones.forzar) await env.RTP_DB.put(destino.claveEnvio, '1', { expirationTtl: 1209600 });
+    } catch (error) {
+      console.error('No se pudo enviar el ranking diario a ' + String(destino.chatId) + ':', error);
+      if (opciones.forzar) throw error;
+    }
+  }
 }
 
 async function procesarMensaje(env, mensaje) {
@@ -935,7 +1041,7 @@ async function procesarMensaje(env, mensaje) {
 
   if (env.ADMIN_CHAT_ID && String(userId) !== String(env.ADMIN_CHAT_ID)) {
     const acceso = await obtenerAcceso(env, userId);
-    if (!acceso.activo && !["/ayuda", "/start", "/terms", "/paysupport"].includes(comando)) {
+    if (!acceso.activo && !["/ayuda", "/start", "/terms", "/paysupport", "/responsable", "/pausa", "/licencia"].includes(comando)) {
       await enviarMensaje(env, chatId, "⏳ Tu prueba gratuita de 24 horas ha terminado. Usa /premium para contratar el acceso mensual.");
       return;
     }
@@ -959,7 +1065,7 @@ async function procesarMensaje(env, mensaje) {
       "🎰 SLOT HOT ESPAÑA\n\n" +
       "🎁 Prueba gratuita de 24 horas. Usa /premium para ver tu acceso.\n\n" +
       "Comandos:\n" +
-      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/buscar\n/comparar juego\n/rankingcasinos\n/probaranking\n/historial juego\n/licencia\n/responsable\n/pausa\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
       aviso
     );
     return;
@@ -1007,13 +1113,21 @@ async function procesarMensaje(env, mensaje) {
       "/casino777 - Catálogo público detectado\n" +
       "/catalogos - Resumen de catálogos públicos\n" +
       "/juegos nombre - Buscar un juego en los catálogos\n" +
-      "/probaralerta - Enviar un aviso de prueba a este chat\\n" +
-      "/premium - Ver o contratar acceso Premium\\n" +
-      "/terms - Consultar condiciones de Premium\\n" +
-      "/paysupport - Ayuda con pagos\\n" +
-      "/cancelarpremium - Cancelar próxima renovación\\n" +
-      "/reactivarpremium - Reactivar renovación\\n" +
-      "/estadoacceso - Consultar tu acceso\\n" +
+      "/buscar - Búsqueda avanzada\n" +
+      "/comparar juego - Comparar RTP publicado\n" +
+      "/rankingcasinos - Ranking RTP con muestra verificable\n" +
+      "/probaranking - Prueba del ranking diario (admin)\n" +
+      "/historial juego - Historial de cambios\n" +
+      "/licencia [dominio] - Comprobar dominio en el piloto DGOJ\n" +
+      "/responsable y /pausa - Herramientas de juego responsable\n" +
+      "/adminpanel - Panel del administrador\n" +
+      "/probaralerta - Enviar un aviso de prueba a este chat\n" +
+      "/premium - Ver o contratar acceso Premium\n" +
+      "/terms - Consultar condiciones de Premium\n" +
+      "/paysupport - Ayuda con pagos\n" +
+      "/cancelarpremium - Cancelar próxima renovación\n" +
+      "/reactivarpremium - Reactivar renovación\n" +
+      "/estadoacceso - Consultar tu acceso\n" +
       "/miid - Mostrar tu ID de Telegram" +
       "/juegos nombre - Buscar en catálogos públicos"
     );
@@ -1038,6 +1152,228 @@ async function procesarMensaje(env, mensaje) {
       "No predice cuándo pagará una máquina. " +
       "Cada partida tiene un resultado independiente.\n\n" +
       "No se mostrarán como confirmados RTP o volatilidades sin fuentes fiables."
+    );
+    return;
+  }
+
+  const clavePausa = "responsable:pausa:" + String(userId);
+  const pausaActiva = await env.RTP_DB?.get(clavePausa, "json");
+  const comandosPermitidosEnPausa = ["/responsable", "/pausa", "/ayuda", "/terms", "/paysupport", "/start", "/premium", "/estadoacceso", "/cancelarpremium", "/reactivarpremium", "/adminpanel", "/licencia"];
+  if (pausaActiva?.hasta > Date.now() && !comandosPermitidosEnPausa.includes(comando)) {
+    await enviarMensaje(env, chatId,
+      "⏸️ Tienes activada una pausa voluntaria hasta " +
+      new Date(pausaActiva.hasta).toLocaleString("es-ES", { timeZone: "Europe/Madrid" }) +
+      ". Durante ese periodo no atenderé búsquedas ni consultas de tragamonedas. Usa /responsable para ver recursos de ayuda."
+    );
+    return;
+  }
+
+  if (comando === "/pausa") {
+    const horas = Number(texto.split(/\s+/)[1] || 24);
+    if (!Number.isInteger(horas) || horas < 1 || horas > 168) {
+      await enviarMensaje(env, chatId, "Usa /pausa [horas], entre 1 y 168. Si no indicas duración, se activa durante 24 horas.");
+      return;
+    }
+    const hasta = Date.now() + horas * 60 * 60 * 1000;
+    await env.RTP_DB.put(clavePausa, JSON.stringify({ inicio: Date.now(), hasta, horas }));
+    await enviarMensaje(env, chatId, "⏸️ Pausa voluntaria activada durante " + horas + " horas. No recibirás respuestas sobre tragamonedas hasta que termine.");
+    return;
+  }
+
+  if (comando === "/responsable") {
+    await enviarMensaje(env, chatId,
+      "🛡️ JUEGO RESPONSABLE\n\n" +
+      "Slot Hot es una herramienta informativa: no predice premios ni recomienda recuperar pérdidas. Puedes activar una pausa con /pausa 24 (entre 1 y 168 horas).\n\n" +
+      "Si jugar deja de ser una actividad de ocio o te causa problemas, detente y busca ayuda. En España puedes consultar los recursos oficiales de la DGOJ y el servicio de ayuda 024 no es un servicio específico de juego; para orientación sobre juego problemático consulta FEJAR: https://fejar.org/ .\n\n" +
+      "Registro de Autoprohibidos del Juego (RGIAJ): información oficial en https://ordenacionjuego.es/participantes-juego/juego-seguro/rgiaj . La inscripción impide el acceso a operadores sujetos al registro.\n\n" +
+      "La pausa del bot no sustituye la autoexclusión oficial ni los límites de los operadores."
+    );
+    return;
+  }
+
+  if (comando === "/licencia") {
+    const dominio = texto.slice("/licencia".length).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+    if (dominio) {
+      const operador = OPERADORES_VERIFICADOS.find(o => (o.dominios || []).some(d => d.toLowerCase() === dominio));
+      await enviarMensaje(env, chatId,
+        operador
+          ? "✅ DOMINIO INCLUIDO EN EL PILOTO DGOJ\n\nDominio: " + dominio + "\nOperador: " + operador.nombre + "\nLicencia singular: " + operador.licenciaSingular + "\nFicha oficial: " + operador.fuenteLicencia + "\n\nLa lista local puede quedar desactualizada. Confirma el dominio vigente en el registro oficial: " + URL_DGOJ_REGISTRO
+          : "⚠️ DOMINIO NO ENCONTRADO EN EL PILOTO\n\n" + dominio + " no figura en la lista local parcial del bot. Esto no demuestra por sí solo que sea ilegal. Comprueba el titular y el dominio en el registro oficial DGOJ: " + URL_DGOJ_REGISTRO
+      );
+      return;
+    }
+    const lineas = OPERADORES_VERIFICADOS.map(o =>
+      "• " + o.nombre + " — " + o.licenciaSingular + " (" + o.estadoLicencia + ")\n  Dominios del piloto: " + (o.dominios || []).join(", ") + "\n  " + o.fuenteLicencia
+    );
+    await enviarMensaje(env, chatId,
+      "🏛️ COMPROBACIÓN DGOJ\n\n" + lineas.join("\n\n") +
+      "\n\nEste registro del bot es parcial y no representa todos los operadores autorizados en España. Consulta siempre la ficha y los dominios vigentes en el registro oficial: " + URL_DGOJ_REGISTRO
+    );
+    return;
+  }
+
+  if (comando === "/historial") {
+    const termino = texto.slice("/historial".length).trim();
+    if (termino.length < 2) {
+      await enviarMensaje(env, chatId, "Indica un título. Ejemplo: /historial Starburst");
+      return;
+    }
+    const historial = await env.RTP_DB?.get("historial:juego:" + normalizarNombre(termino), "json") || [];
+    const lineas = historial.slice(-10).reverse().map(x =>
+      "• " + new Date(x.fecha).toLocaleString("es-ES", { timeZone: "Europe/Madrid" }) +
+      " — " + x.operador + " — " + x.tipo +
+      (x.anterior != null ? "\n  Antes: " + JSON.stringify(x.anterior) : "") +
+      (x.actual != null ? "\n  Ahora: " + JSON.stringify(x.actual) : "")
+    );
+    await enviarMensaje(env, chatId,
+      "🕘 HISTORIAL — " + termino + "\n\n" +
+      (lineas.length ? lineas.join("\n\n") : "No hay cambios históricos guardados para ese título.") +
+      "\n\nEl historial empieza a acumularse desde que esta función esté activa."
+    );
+    return;
+  }
+
+  if (comando === "/buscar") {
+    const partes = texto.slice("/buscar".length).trim().split(/\s+/).filter(Boolean);
+    let rtpMin = null, casino = "", proveedor = "";
+    const termino = [];
+    for (const parte of partes) {
+      const rtpMatch = parte.match(/^rtp>=([0-9]{1,3}(?:[.,][0-9]+)?)$/i);
+      const casinoMatch = parte.match(/^casino=(.+)$/i);
+      const proveedorMatch = parte.match(/^proveedor=(.+)$/i);
+      if (rtpMatch) rtpMin = Number(rtpMatch[1].replace(",", "."));
+      else if (casinoMatch) casino = casinoMatch[1].toLowerCase();
+      else if (proveedorMatch) proveedor = proveedorMatch[1].toLowerCase();
+      else termino.push(parte);
+    }
+    if (rtpMin !== null && (!Number.isFinite(rtpMin) || rtpMin < 50 || rtpMin > 100)) {
+      await enviarMensaje(env, chatId, "El filtro RTP debe estar entre 50 y 100. Ejemplo: /buscar rtp>=96 casino=betway");
+      return;
+    }
+    const catalogo = await obtenerCatalogoUnificado(env);
+    const q = normalizarNombre(termino.join(" "));
+    const resultados = catalogo.filter(j =>
+      (!q || normalizarNombre(j.nombre).includes(q)) &&
+      (!casino || (j.operadores || []).some(x => x.toLowerCase().includes(casino))) &&
+      (!proveedor || (j.proveedores || []).some(x => x.toLowerCase().includes(proveedor))) &&
+      (rtpMin === null || (j.rtpsPublicados || []).some(x => Number(x.valor) >= rtpMin))
+    ).slice(0, 10);
+    const lineas = resultados.map((j, i) =>
+      (i + 1) + ". " + j.nombre + "\n   Casinos: " + (j.operadores || []).join(", ") +
+      "\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
+      "\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado")
+    );
+    await enviarMensaje(env, chatId,
+      "🔎 BÚSQUEDA AVANZADA\n\n" +
+      (lineas.length ? lineas.join("\n\n") : "No hay coincidencias con esos filtros.") +
+      "\n\nVolatilidad no se usa como filtro porque no está confirmada de forma consistente en los catálogos de operadores."
+    );
+    return;
+  }
+
+  if (comando === "/adminpanel") {
+    const accesoAdmin = await obtenerAcceso(env, userId);
+    if (accesoAdmin.tipo !== "admin") {
+      await enviarMensaje(env, chatId, "Este panel es solo para el administrador.");
+      return;
+    }
+    const [premium, pruebas, estado, chats] = await Promise.all([
+      contarClavesKV(env, "premium:usuario:"),
+      contarClavesKV(env, "premium:prueba:"),
+      obtenerEstado(env),
+      env.RTP_DB.get(CLAVE_CHATS_ALERTAS, "json")
+    ]);
+    const casino = await env.RTP_DB.get(CLAVE_CASINO777, "json");
+    const lineas = [];
+    for (const cfg of ESCANEOS_ADICIONALES) {
+      const dato = await env.RTP_DB.get("casino:" + cfg.slug + ":catalogo", "json");
+      lineas.push(cfg.operador + ": " + (dato?.totalJuegosPaginaPublica ?? "sin datos") + " — " + (dato?.fechaRevision || "sin revisión"));
+    }
+    await enviarMensaje(env, chatId,
+      "🧰 PANEL ADMIN SLOT HOT\n\n" +
+      "Suscripciones Premium registradas: " + premium + "\n" +
+      "Pruebas gratuitas registradas: " + pruebas + "\n" +
+      "Chats de alertas: " + (Array.isArray(chats) ? chats.length : 0) + "\n" +
+      "Catálogo ToolsGambling: " + (estado?.siguienteOffset || 0) + "/" + (estado?.totalFuente || "?") + " — " + (estado?.completado ? "completo" : "pendiente") + "\n" +
+      "Casino777: " + (casino?.totalJuegosCatalogoPublico ?? "sin datos") + " — " + (casino?.fechaRevision || "sin revisión") + "\n" +
+      lineas.join("\n") +
+      "\n\nEl panel muestra métricas de KV disponibles; no incluye métricas de entrega de Telegram ni errores históricos que aún no estén instrumentados."
+    );
+    return;
+  }
+
+  if (comando === "/comparar") {
+    const termino = texto.slice("/comparar".length).trim();
+    if (termino.length < 2) {
+      await enviarMensaje(env, chatId, "Indica el nombre de una tragamonedas. Ejemplo: /comparar Starburst");
+      return;
+    }
+    const catalogo = await obtenerCatalogoUnificado(env);
+    const clave = normalizarNombre(termino);
+    const juego = catalogo.find(j => normalizarNombre(j.nombre) === clave);
+    if (!juego) {
+      await enviarMensaje(env, chatId, "No encuentro ese título en los catálogos públicos rastreados. Prueba /juegos " + termino);
+      return;
+    }
+    const valores = juego.rtpsPublicados || [];
+    const lineas = valores.map(x => "• " + x.operador + ": " + x.valor + "% (" + x.tipo + ")");
+    await enviarMensaje(env, chatId,
+      "📊 COMPARADOR RTP — " + juego.nombre + "\n\n" +
+      (lineas.length ? lineas.join("\n") : "No hay RTP publicado por operador para este título.") +
+      "\n\nFuentes: " + ((juego.fuentes || []).join(", ") || "No disponible") +
+      " — Revisado: " + ((juego.fechasVerificacion || []).map(x => x.operador + " " + x.fecha).join("; ") || "fecha no disponible") +
+      "\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
+      "\n\nLos valores publicados pueden corresponder a una configuración concreta y no garantizan el RTP de cada sesión. Fuente y fecha deben comprobarse en cada ficha."
+    );
+    return;
+  }
+
+  if (comando === "/probaranking") {
+    const accesoAdmin = await obtenerAcceso(env, userId);
+    if (accesoAdmin.tipo !== "admin") {
+      await enviarMensaje(env, chatId, "Este comando es solo para el administrador.");
+      return;
+    }
+    try {
+      await enviarRankingDiario(env, { forzar: true, chatId: String(chatId) });
+      await enviarMensaje(env, chatId, "✅ Prueba del ranking completada. Si la fuente o Telegram falla, recibirás el detalle del error.");
+    } catch (error) {
+      console.error("Error en prueba del ranking:", error);
+      await enviarMensaje(env, chatId, "❌ No se pudo enviar el ranking de prueba: " + error.message);
+    }
+    return;
+  }
+
+  if (comando === "/rankingcasinos") {
+    const catalogo = await obtenerCatalogoUnificado(env);
+    const acumulado = new Map();
+    for (const juego of catalogo) {
+      for (const dato of juego.rtpsPublicados || []) {
+        if (!Number.isFinite(Number(dato.valor))) continue;
+        if (!acumulado.has(dato.operador)) acumulado.set(dato.operador, new Map());
+        acumulado.get(dato.operador).set(normalizarNombre(juego.nombre), Number(dato.valor));
+      }
+    }
+    const ranking = [...acumulado.entries()]
+      .map(([operador, juegos]) => ({
+        operador,
+        muestra: juegos.size,
+        media: [...juegos.values()].reduce((a, b) => a + b, 0) / juegos.size
+      }))
+      .filter(x => x.muestra >= 3)
+      .sort((a, b) => b.media - a.media);
+    if (ranking.length < 2) {
+      await enviarMensaje(env, chatId,
+        "🏛️ RANKING RTP DE OPERADORES\n\nTodavía no hay datos comparables suficientes para publicar un Top 5 fiable. Se necesitan al menos 3 títulos con RTP publicado por operador y datos de 2 operadores como mínimo.\n\nNo se rellenan huecos con RTP internacional ni con estimaciones."
+      );
+      return;
+    }
+    const lineas = ranking.slice(0, 5).map((x, i) =>
+      (i + 1) + ". " + x.operador + " — media " + x.media.toFixed(2) + "% (" + x.muestra + " juegos)"
+    );
+    await enviarMensaje(env, chatId,
+      "🏛️ TOP OPERADORES POR RTP PUBLICADO\n\n" + lineas.join("\n") +
+      "\n\nMuestra parcial de títulos con RTP visible en páginas públicas. No mide cuánto paga el casino en general, no equivale a RTP configurado para todas las cuentas y no predice resultados. Solo se mostrará cuando haya al menos 3 títulos por operador y 2 operadores comparables."
     );
     return;
   }
@@ -1311,6 +1647,16 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    const rutasAdministrativas = new Set([
+      "/setup",
+      "/kv-test",
+      "/casino777-escanear",
+      "/operadores-escanear"
+    ]);
+    if (rutasAdministrativas.has(url.pathname) && !esRutaAdminAutorizada(request, env)) {
+      return new Response("No autorizado", { status: 401 });
+    }
+
     if (request.method === "GET" && url.pathname === "/") {
       return new Response("SLOT HOT ESPAÑA activo");
     }
@@ -1491,6 +1837,8 @@ export default {
           return;
         }
 
+        await enviarRankingDiario(env);
+
         const adicionales = await escanearOperadoresAdicionales(env);
         console.log("Exploración adicional:", adicionales);
 
@@ -1513,6 +1861,8 @@ export default {
             nuevasAltas: resultado.nuevasAltasCatalogo
           });
         }
+
+
       } catch (error) {
         console.error("Error en tarea automática:", error);
       }

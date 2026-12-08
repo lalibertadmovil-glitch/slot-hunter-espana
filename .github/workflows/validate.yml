@@ -1,0 +1,38 @@
+name: Validate Worker
+# Safety gate: syntax and dry-run build only; never deploy from CI.
+
+on:
+  push:
+    branches:
+      - feature/slot-hot-completo-2026-12
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  syntax-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: node --check src/index.js
+      - name: Install Wrangler
+        run: npm install --ignore-scripts
+      - name: Build Worker without deploying
+        run: npx wrangler deploy --dry-run
+      - name: Smoke test uploaded Cloudflare version (read-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREVIEW_URL="https://801ddfb7-slot-hunter-espana.lalibertadmovil.workers.dev"
+          root="$(curl --fail --silent --show-error "$PREVIEW_URL/")"
+          test "$root" = "SLOT HOT ESPAÑA activo"
+          curl --fail --silent --show-error "$PREVIEW_URL/importacion-estado" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);if(typeof x.completado!=='boolean')process.exit(1)})"
+          curl --fail --silent --show-error "$PREVIEW_URL/catalogo-unificado" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const x=JSON.parse(s);if(!Number.isInteger(x.totalJuegosUnicosDetectados))process.exit(1)})"
+          for route in /setup /kv-test /casino777-escanear /operadores-escanear; do
+            code="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$PREVIEW_URL$route")"
+            test "$code" = "401"
+          done

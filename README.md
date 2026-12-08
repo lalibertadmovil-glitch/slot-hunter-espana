@@ -1,29 +1,36 @@
-# SLOT HUNTER ESPAÑA
+# SLOT HOT ESPAÑA
 
-Bot de Telegram desplegado en Cloudflare Workers.
+Bot de Telegram sobre catálogos públicos de tragamonedas y datos informativos. Desplegado en Cloudflare Workers.
 
-## Funciones implementadas
+## Funciones en la rama de desarrollo
 
 - Webhook de Telegram con validación de `TELEGRAM_WEBHOOK_SECRET`.
 - Almacenamiento persistente mediante Cloudflare KV (`RTP_DB`).
-- Importación por tandas del catálogo internacional de tragamonedas de ToolsGambling (atribución CC BY 4.0).
+- Importación por tandas del catálogo internacional de ToolsGambling (atribución CC BY 4.0).
 - Consulta paginada del catálogo mediante `/catalogo`.
 - Registro de chats para avisos.
-- Lectura del catálogo público de Casino777 España.
-- Cruce de los títulos publicados por Casino777 con el catálogo internacional importado.
-- Avisos de nuevas altas y cambios de proveedor detectados en el catálogo público de Casino777.
-- Registro de operadores con licencia singular de «Máquinas de azar» verificada en ficha oficial DGOJ: Casino777 (Digital Distribution Management Ibérica, S.A.), FuegoCasino/PlatinCasino (8PE España, PLC) y Betway (Betway Spain, S.A.).
-- Ejecución programada cada cinco minutos; la importación avanza por tandas y, una vez completada, Casino777 se revisa como máximo cada seis horas.
+- Lectura de catálogos públicos de Casino777, FuegoCasino, PlatinCasino y Betway, con alcance parcial según cada parser.
+- Comparador de RTP publicado por título mediante `/comparar`.
+- Ranking de operadores por RTP publicado mediante `/rankingcasinos`, solo cuando hay al menos 3 títulos por operador y 2 operadores comparables.
+- Ranking diario de cinco tragamonedas por demanda de búsqueda en España, con iGaming Tools. La métrica es volumen agregado de búsquedas en una ventana de 12 meses, no partidas jugadas hoy.
+- Búsqueda avanzada por nombre, RTP mínimo, operador y proveedor mediante `/buscar`.
+- Historial de altas y cambios de proveedor/RTP detectados desde que la función esté activa mediante `/historial`.
+- Información de licencias DGOJ del piloto mediante `/licencia`.
+- Pausa voluntaria de consultas y recursos de juego responsable mediante `/pausa` y `/responsable`.
+- Panel de administración con métricas disponibles en KV mediante `/adminpanel`.
+- Escaneo programado cada cinco minutos; cada proceso respeta sus intervalos y ventanas horarias.
 
-## Alcance y límites importantes
+## Límites de datos y transparencia
 
-Solo Casino777 tiene actualmente un escaneo automático de catálogo. FuegoCasino/PlatinCasino y Betway están incluidos en el registro de operadores con licencia verificada, pero sus catálogos todavía no se rastrean.
+El registro de operadores es parcial: no representa a todos los operadores con licencia de tragamonedas en España. La licencia singular de «Máquinas de azar» debe verificarse por entidad y dominio en el registro oficial DGOJ.
 
-El registro de operadores es parcial: no representa a todos los operadores con licencia de tragamonedas en España. La DGOJ exige la licencia singular correspondiente al tipo de juego; tener una licencia de casino genérica o aparecer en el registro de operadores no basta para afirmar que un operador puede ofrecer tragamonedas.
+Una coincidencia con el catálogo internacional no demuestra disponibilidad en España. La presencia de un título en una página pública tampoco garantiza disponibilidad para todas las cuentas o territorios.
 
-Una coincidencia con el catálogo internacional no demuestra disponibilidad en España. La presencia de un título en la página pública de Casino777 es evidencia de publicación en ese catálogo, pero no garantiza disponibilidad para todas las cuentas o territorios.
+El RTP de una ficha internacional o de una página pública no necesariamente coincide con el RTP configurado por el operador en una sesión concreta. El RTP es una media teórica a largo plazo; no predice el resultado de una partida. No se deben presentar datos ausentes o no verificados como confirmados.
 
-El RTP de ToolsGambling es un dato de una fuente internacional y no necesariamente el RTP configurado por un casino. El Worker no extrae todavía el RTP configurado por operador ni confirma volatilidades. No genera predicciones, señales de pago ni recomendaciones de apuesta.
+El ranking de demanda refleja búsquedas agregadas durante el periodo indicado por iGaming Tools. No representa partidas, apuestas, premios ni popularidad exacta del día. El ranking de operadores se basa en una muestra parcial de títulos con RTP publicado y nunca debe interpretarse como porcentaje de premios pagados por el casino.
+
+La volatilidad solo se mostrará cuando exista un dato explícito y verificable. La búsqueda avanzada no filtra por volatilidad mientras los datos de operador no sean consistentes.
 
 ## Comandos de Telegram
 
@@ -35,18 +42,28 @@ El RTP de ToolsGambling es un dato de una fuente internacional y no necesariamen
 - `/catalogo [página]` — catálogo internacional, 20 juegos por página.
 - `/importacion` — progreso de la importación.
 - `/alertas` — estado del registro de avisos.
-- `/operadores` — operadores incluidos en el registro de licencias verificadas.
-- `/kvtest` — comprobar KV.
-- `/casino777` — títulos detectados en el catálogo público de Casino777.
+- `/operadores` y `/licencia [dominio]` — operadores y dominios incluidos en el piloto de licencias DGOJ.
+- `/juegos nombre` — búsqueda por título.
+- `/buscar [término] rtp>=96 casino=betway proveedor=...` — búsqueda avanzada.
+- `/comparar nombre` — comparar RTP publicado del mismo título.
+- `/rankingcasinos` — ranking RTP solo si hay muestra comparable suficiente.\n- `/probaranking` — prueba manual del ranking diario (solo administrador).
+- `/historial nombre` — cambios detectados desde que se active el historial.
+- `/responsable` — recursos de juego responsable.
+- `/pausa [horas]` — pausa voluntaria de 1 a 168 horas (24 por defecto).
+- `/adminpanel` — métricas administrativas (solo administrador).
+- `/premium`, `/cancelarpremium`, `/reactivarpremium` — gestión de Premium.
+- `/terms` y `/paysupport` — condiciones y soporte de pagos.
 
 ## Rutas HTTP de diagnóstico
 
 - `/` — comprobación básica del Worker.
-- `/kv-test` — comprobar el binding KV.
-- `/importacion-estado` — progreso de la importación.
-- `/operadores-estado` — registro parcial de operadores verificados.
-- `/casino777-escanear` — ejecutar una lectura del catálogo público de Casino777.
-- `/casino777-resultados` — consultar el último resultado guardado.
+- `/importacion-estado` — progreso de importación.
+- `/operadores-estado` — registro parcial de operadores.
+- `/catalogo-unificado` — catálogo público unificado.
+- `/operadores-catalogos` — últimos resultados de escaneo.
+- `/casino777-resultados` — último resultado de Casino777.
+
+Las rutas que ejecutan acciones administrativas (`/setup`, `/kv-test`, `/casino777-escanear` y `/operadores-escanear`) exigen la cabecera HTTP `Authorization: Bearer <TELEGRAM_WEBHOOK_SECRET>`. No envíes el secreto en URLs ni lo publiques.
 
 ## Configuración de Cloudflare
 
@@ -54,15 +71,19 @@ El Worker utiliza `src/index.js`, el binding KV `RTP_DB` y los secretos:
 
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
+- `ADMIN_CHAT_ID`
+- `IGAMING_API_KEY`
+- `PAYMENTS_ENABLED` solo cuando se hayan completado y verificado las pruebas de pago.
 
-El archivo raíz `wrangler.toml` define el binding KV y el cron `*/5 * * * *`.
+El archivo raíz `wrangler.toml` define el binding KV y el cron `*/5 * * * *`. No cambies el binding ni el cron al desplegar.
 
-Después de configurar los secretos y el binding, despliega el Worker y abre `/setup` una vez para registrar el webhook de Telegram.
+## Fuentes
 
-## Fuentes y responsabilidad
+- ToolsGambling: catálogo internacional, atribución CC BY 4.0.
+- iGaming Tools: datos de demanda agregada de búsquedas y fichas técnicas.
+- DGOJ: registro oficial de operadores y licencias singulares.
+- Páginas públicas de los operadores: evidencia parcial de títulos publicados y, cuando se indique, RTP mostrado en esas páginas.
 
-- ToolsGambling: catálogo internacional, con atribución CC BY 4.0.
-- DGOJ: fichas oficiales de operadores y licencias singulares.
-- Casino777 España: página pública de tragamonedas consultada por el Worker.
+## Estado de validación
 
-El RTP es una media teórica a largo plazo y no predice el resultado de una partida individual. Los resultados pasados no permiten saber cuándo pagará una tragamonedas. No se deben presentar datos ausentes o no verificados como confirmados.
+Esta rama contiene cambios de desarrollo y una copia de referencia del módulo que estaba publicado en Cloudflare el 8 de diciembre de 2026. Los cambios de esta rama no se consideran desplegados ni verificados en producción hasta completar pruebas y una publicación controlada.
