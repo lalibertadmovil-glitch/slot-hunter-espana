@@ -1114,16 +1114,16 @@ async function procesarMensaje(env, mensaje) {
       "/comparar juego - Comparar RTP publicado\n" +
       "/rankingcasinos - Ranking RTP con muestra verificable\n" +
       "/historial juego - Historial de cambios\n" +
-      "/licencia - Verificación DGOJ\n" +
+      "/licencia [dominio] - Comprobar dominio en el piloto DGOJ\n" +
       "/responsable y /pausa - Herramientas de juego responsable\n" +
       "/adminpanel - Panel del administrador\n" +
-      "/probaralerta - Enviar un aviso de prueba a este chat\\n" +
-      "/premium - Ver o contratar acceso Premium\\n" +
-      "/terms - Consultar condiciones de Premium\\n" +
-      "/paysupport - Ayuda con pagos\\n" +
-      "/cancelarpremium - Cancelar próxima renovación\\n" +
-      "/reactivarpremium - Reactivar renovación\\n" +
-      "/estadoacceso - Consultar tu acceso\\n" +
+      "/probaralerta - Enviar un aviso de prueba a este chat\n" +
+      "/premium - Ver o contratar acceso Premium\n" +
+      "/terms - Consultar condiciones de Premium\n" +
+      "/paysupport - Ayuda con pagos\n" +
+      "/cancelarpremium - Cancelar próxima renovación\n" +
+      "/reactivarpremium - Reactivar renovación\n" +
+      "/estadoacceso - Consultar tu acceso\n" +
       "/miid - Mostrar tu ID de Telegram" +
       "/juegos nombre - Buscar en catálogos públicos"
     );
