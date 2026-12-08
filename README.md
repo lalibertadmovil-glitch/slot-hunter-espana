@@ -42,11 +42,11 @@ La volatilidad solo se mostrará cuando exista un dato explícito y verificable.
 - `/catalogo [página]` — catálogo internacional, 20 juegos por página.
 - `/importacion` — progreso de la importación.
 - `/alertas` — estado del registro de avisos.
-- `/operadores` y `/licencia` — operadores incluidos en el piloto de licencias.
+- `/operadores` y `/licencia [dominio]` — operadores y dominios incluidos en el piloto de licencias DGOJ.
 - `/juegos nombre` — búsqueda por título.
 - `/buscar [término] rtp>=96 casino=betway proveedor=...` — búsqueda avanzada.
 - `/comparar nombre` — comparar RTP publicado del mismo título.
-- `/rankingcasinos` — ranking RTP solo si hay muestra comparable suficiente.
+- `/rankingcasinos` — ranking RTP solo si hay muestra comparable suficiente.\n- `/probaranking` — prueba manual del ranking diario (solo administrador).
 - `/historial nombre` — cambios detectados desde que se active el historial.
 - `/responsable` — recursos de juego responsable.
 - `/pausa [horas]` — pausa voluntaria de 1 a 168 horas (24 por defecto).
