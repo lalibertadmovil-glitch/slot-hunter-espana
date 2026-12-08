@@ -1021,7 +1021,7 @@ async function procesarMensaje(env, mensaje) {
 
   if (env.ADMIN_CHAT_ID && String(userId) !== String(env.ADMIN_CHAT_ID)) {
     const acceso = await obtenerAcceso(env, userId);
-    if (!acceso.activo && !["/ayuda", "/start", "/terms", "/paysupport"].includes(comando)) {
+    if (!acceso.activo && !["/ayuda", "/start", "/terms", "/paysupport", "/responsable", "/pausa", "/licencia"].includes(comando)) {
       await enviarMensaje(env, chatId, "⏳ Tu prueba gratuita de 24 horas ha terminado. Usa /premium para contratar el acceso mensual.");
       return;
     }
@@ -1045,7 +1045,7 @@ async function procesarMensaje(env, mensaje) {
       "🎰 SLOT HOT ESPAÑA\n\n" +
       "🎁 Prueba gratuita de 24 horas. Usa /premium para ver tu acceso.\n\n" +
       "Comandos:\n" +
-      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/buscar\n/comparar juego\n/rankingcasinos\n/historial juego\n/licencia\n/responsable\n/pausa\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
       aviso
     );
     return;
@@ -1093,6 +1093,13 @@ async function procesarMensaje(env, mensaje) {
       "/casino777 - Catálogo público detectado\n" +
       "/catalogos - Resumen de catálogos públicos\n" +
       "/juegos nombre - Buscar un juego en los catálogos\n" +
+      "/buscar - Búsqueda avanzada\n" +
+      "/comparar juego - Comparar RTP publicado\n" +
+      "/rankingcasinos - Ranking RTP con muestra verificable\n" +
+      "/historial juego - Historial de cambios\n" +
+      "/licencia - Verificación DGOJ\n" +
+      "/responsable y /pausa - Herramientas de juego responsable\n" +
+      "/adminpanel - Panel del administrador\n" +
       "/probaralerta - Enviar un aviso de prueba a este chat\\n" +
       "/premium - Ver o contratar acceso Premium\\n" +
       "/terms - Consultar condiciones de Premium\\n" +
