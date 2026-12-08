@@ -262,15 +262,19 @@ async function guardarHistorialCambios(env, operador, cambios) {
     if (!claveJuego) continue;
     const key = "historial:juego:" + claveJuego;
     const historial = await env.RTP_DB.get(key, "json") || [];
-    historial.push({
+    const evento = {
       operador,
       tipo: cambio.tipo,
       nombre: cambio.nombre,
       anterior: cambio.anterior ?? null,
       actual: cambio.actual ?? null,
       fecha: new Date().toISOString()
-    });
+    };
+    historial.push(evento);
     await env.RTP_DB.put(key, JSON.stringify(historial.slice(-30)), { expirationTtl: 31536000 });
+    const resumen = await env.RTP_DB.get("historial:resumen:reciente", "json") || [];
+    resumen.push(evento);
+    await env.RTP_DB.put("historial:resumen:reciente", JSON.stringify(resumen.slice(-200)), { expirationTtl: 7776000 });
   }
 }
 
@@ -894,7 +898,17 @@ async function enviarRankingDiario(env) {
     const proveedor = fila.slot.provider?.name || 'Proveedor no indicado';
     return (i + 1) + '. ' + fila.slot.name + ' — ' + proveedor + '\n   Demanda de búsqueda (12 meses): ' + Number(fila.volume_12m).toLocaleString('es-ES');
   });
-  const mensaje = '🔥 SLOT HOT ESPAÑA — TOP 5 POR DEMANDA\n' + '🇪🇸 Mercado: España\n' + '📊 Periodo medido: ' + ventana + '\n' + '🕒 Última captura de la fuente: ' + captura + '\n\n' + lineas.join('\n\n') + '\n\n' + 'Fuente: iGaming Tools (i-gaming.tools).\n' + 'Ranking por volumen de búsquedas agregado; no representa partidas jugadas hoy, RTP ni probabilidades de ganar.';
+  const recientes = await env.RTP_DB.get('historial:resumen:reciente', 'json') || [];
+  const desde = Date.now() - 24 * 60 * 60 * 1000;
+  const cambios24h = Array.isArray(recientes) ? recientes.filter(x => new Date(x.fecha).getTime() >= desde) : [];
+  const resumenCambios = cambios24h.slice(-12).map(x =>
+    (x.tipo === 'alta' ? '🆕 ' : x.tipo === 'cambio_rtp' ? '📊 ' : '🔄 ') +
+    x.nombre + ' — ' + x.operador + (x.tipo === 'cambio_rtp' ? ': ' + x.anterior + '% → ' + x.actual + '%' : '')
+  );
+  const seccionCambios = cambios24h.length
+    ? '\n\n📡 CAMBIOS DETECTADOS EN LAS ÚLTIMAS 24 H\n' + resumenCambios.join('\n')
+    : '\n\n📡 Sin altas ni cambios de RTP/proveedor registrados en las últimas 24 horas.';
+  const mensaje = '🔥 SLOT HOT ESPAÑA — TOP 5 POR DEMANDA\n' + '🇪🇸 Mercado: España\n' + '📊 Periodo medido: ' + ventana + '\n' + '🕒 Última captura de la fuente: ' + captura + '\n\n' + lineas.join('\n\n') + seccionCambios + '\n\n' + 'Fuente: iGaming Tools (i-gaming.tools).\n' + 'Ranking por volumen de búsquedas agregado; no representa partidas jugadas hoy, RTP ni probabilidades de ganar.';
   for (const destino of pendientes) {
     try {
       await enviarMensaje(env, destino.chatId, mensaje);
