@@ -925,7 +925,6 @@ async function enviarRankingDiario(env, opciones = {}) {
     }
   }
 }
-__name(enviarRankingDiario, 'enviarRankingDiario');
 
 async function procesarMensaje(env, mensaje) {
   if (!mensaje?.chat?.id) return;
