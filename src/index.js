@@ -848,11 +848,11 @@ async function escanearOperadoresAdicionales(env, forzar = false) {
 
 async function obtenerCatalogoUnificado(env) {
   const porNombre = new Map();
-  const agregar = (juego, operador, fuente) => {
+  const agregar = (juego, operador, fuente, fechaRevision) => {
     const nombre = String(juego?.nombre || "").trim();
     const clave = normalizarNombre(nombre);
     if (!clave) return;
-    if (!porNombre.has(clave)) porNombre.set(clave, { nombre, proveedores: [], operadores: [], rtpsPublicados: [], volatilidad: null, fuentes: [] });
+    if (!porNombre.has(clave)) porNombre.set(clave, { nombre, proveedores: [], operadores: [], rtpsPublicados: [], volatilidad: null, fuentes: [], fechasVerificacion: [] });
     const item = porNombre.get(clave);
     if (juego.proveedor && !item.proveedores.includes(juego.proveedor)) item.proveedores.push(juego.proveedor);
     if (!item.operadores.includes(operador)) item.operadores.push(operador);
@@ -861,12 +861,15 @@ async function obtenerCatalogoUnificado(env) {
       if (!item.rtpsPublicados.some(x => x.operador === dato.operador && x.valor === dato.valor)) item.rtpsPublicados.push(dato);
     }
     if (fuente && !item.fuentes.includes(fuente)) item.fuentes.push(fuente);
+    if (fechaRevision && !item.fechasVerificacion.some(x => x.operador === operador && x.fecha === fechaRevision)) {
+      item.fechasVerificacion.push({ operador, fecha: fechaRevision });
+    }
   };
   const casino = await env.RTP_DB.get(CLAVE_CASINO777, "json");
-  for (const juego of casino?.juegosCatalogo || []) agregar(juego, "Casino777 España", juego.fuente || URL_CASINO777);
+  for (const juego of casino?.juegosCatalogo || []) agregar(juego, "Casino777 España", juego.fuente || URL_CASINO777, casino?.fechaRevision);
   for (const config of ESCANEOS_ADICIONALES) {
     const datos = await env.RTP_DB.get("casino:" + config.slug + ":catalogo", "json");
-    for (const juego of datos?.juegos || []) agregar(juego, config.operador, juego.fuente || config.url);
+    for (const juego of datos?.juegos || []) agregar(juego, config.operador, juego.fuente || config.url, datos?.fechaRevision);
   }
   return [...porNombre.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
 }
@@ -1303,7 +1306,7 @@ async function procesarMensaje(env, mensaje) {
     await enviarMensaje(env, chatId,
       "📊 COMPARADOR RTP — " + juego.nombre + "\n\n" +
       (lineas.length ? lineas.join("\n") : "No hay RTP publicado por operador para este título.") +
-      "\n\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
+      "\n\nFuentes: " + ((juego.fuentes || []).join(", ") || "No disponible") +\n      " — Revisado: " + ((juego.fechasVerificacion || []).map(x => x.operador + " " + x.fecha).join("; ") || "fecha no disponible") +\n      "\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
       "\n\nLos valores publicados pueden corresponder a una configuración concreta y no garantizan el RTP de cada sesión. Fuente y fecha deben comprobarse en cada ficha."
     );
     return;
