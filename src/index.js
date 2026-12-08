@@ -1256,14 +1256,14 @@ async function procesarMensaje(env, mensaje) {
   }
 
   if (comando === "/buscar") {
-    const partes = texto.slice("/buscar".length).trim().split(/\\s+/).filter(Boolean);
+    const partes = texto.slice("/buscar".length).trim().split(/\s+/).filter(Boolean);
     let rtpMin = null, casino = "", proveedor = "", pagina = 1;
     const termino = [];
     for (const parte of partes) {
       const rtpMatch = parte.match(/^rtp>=([0-9]{1,3}(?:[.,][0-9]+)?)$/i);
       const casinoMatch = parte.match(/^casino=(.+)$/i);
       const proveedorMatch = parte.match(/^proveedor=(.+)$/i);
-      const paginaMatch = parte.match(/^pagina=(\\d+)$/i);
+      const paginaMatch = parte.match(/^pagina=(\d+)$/i);
       if (rtpMatch) rtpMin = Number(rtpMatch[1].replace(",", "."));
       else if (casinoMatch) casino = casinoMatch[1].toLowerCase();
       else if (proveedorMatch) proveedor = proveedorMatch[1].toLowerCase();
@@ -1285,7 +1285,7 @@ async function procesarMensaje(env, mensaje) {
     }
     const catalogo = await obtenerCatalogoUnificado(env);
     const normalizarTokens = valor => String(valor || "").toLowerCase().normalize("NFD")
-      .replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\\s+/g, " ");
+      .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
     const q = normalizarTokens(consulta);
     const resultados = catalogo.filter(j => {
       const nombre = normalizarTokens(j.nombre);
@@ -1300,21 +1300,21 @@ async function procesarMensaje(env, mensaje) {
     const inicio = (pagina - 1) * porPagina;
     const paginaResultados = resultados.slice(inicio, inicio + porPagina);
     const lineas = paginaResultados.map((j, i) =>
-      (inicio + i + 1) + ". " + j.nombre + "\\n   Casinos: " + ((j.operadores || []).join(", ") || "No confirmado en operadores españoles") +
-      "\\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
-      "\\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado por operador") +
-      (j.rtpFuenteInternacional != null ? "\\n   RTP de referencia internacional: " + j.rtpFuenteInternacional + "% (no atribuido a casinos españoles)" : "")
+      (inicio + i + 1) + ". " + j.nombre + "\n   Casinos: " + ((j.operadores || []).join(", ") || "No confirmado en operadores españoles") +
+      "\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
+      "\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado por operador") +
+      (j.rtpFuenteInternacional != null ? "\n   RTP de referencia internacional: " + j.rtpFuenteInternacional + "% (no atribuido a casinos españoles)" : "")
     );
     const secciones = [];
     secciones.push("🔎 CATÁLOGO SLOT HOT — " + resultados.length + " coincidencia(s)" + (resultados.length ? " · página " + pagina + "/" + totalPaginas : ""));
-    if (lineas.length) secciones.push(lineas.join("\\n\\n"));
+    if (lineas.length) secciones.push(lineas.join("\n\n"));
     else secciones.push("Catálogo local: sin coincidencias exactas con esos filtros.");
     if (pagina < totalPaginas) {
       secciones.push("Más resultados locales: /buscar " + consulta + (casino ? " casino=" + casino : "") +
         (proveedor ? " proveedor=" + proveedor : "") + (rtpMin !== null ? " rtp>=" + rtpMin : "") + " pagina=" + (pagina + 1));
     }
     secciones.push("Búsqueda realizada únicamente en el catálogo local. No se realizan llamadas a Google/Gemini ni se consume cuota externa. La presencia pública no garantiza disponibilidad; el RTP solo se atribuye a un operador cuando aparece publicado en su fuente.");
-    await enviarMensaje(env, chatId, secciones.join("\\n\\n").slice(0, 3900));
+    await enviarMensaje(env, chatId, secciones.join("\n\n").slice(0, 3900));
     return;
   }
 
