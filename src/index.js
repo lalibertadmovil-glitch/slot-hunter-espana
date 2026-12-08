@@ -1141,7 +1141,7 @@ async function procesarMensaje(env, mensaje) {
   }
 
   if (comando === "/pausa") {
-    const horas = Number(texto.split(/\\s+/)[1] || 24);
+    const horas = Number(texto.split(/\s+/)[1] || 24);
     if (!Number.isInteger(horas) || horas < 1 || horas > 168) {
       await enviarMensaje(env, chatId, "Usa /pausa [horas], entre 1 y 168. Si no indicas duración, se activa durante 24 horas.");
       return;
@@ -1154,10 +1154,10 @@ async function procesarMensaje(env, mensaje) {
 
   if (comando === "/responsable") {
     await enviarMensaje(env, chatId,
-      "🛡️ JUEGO RESPONSABLE\\n\\n" +
-      "Slot Hot es una herramienta informativa: no predice premios ni recomienda recuperar pérdidas. Puedes activar una pausa con /pausa 24 (entre 1 y 168 horas).\\n\\n" +
-      "Si jugar deja de ser una actividad de ocio o te causa problemas, detente y busca ayuda. En España puedes consultar los recursos oficiales de la DGOJ y el servicio de ayuda 024 no es un servicio específico de juego; para orientación sobre juego problemático consulta FEJAR: https://fejar.org/ .\\n\\n" +
-      "Registro de Autoprohibidos del Juego (RGIAJ): información oficial en https://www.ordenacionjuego.es/ . La inscripción impide el acceso a operadores sujetos al registro.\\n\\n" +
+      "🛡️ JUEGO RESPONSABLE\n\n" +
+      "Slot Hot es una herramienta informativa: no predice premios ni recomienda recuperar pérdidas. Puedes activar una pausa con /pausa 24 (entre 1 y 168 horas).\n\n" +
+      "Si jugar deja de ser una actividad de ocio o te causa problemas, detente y busca ayuda. En España puedes consultar los recursos oficiales de la DGOJ y el servicio de ayuda 024 no es un servicio específico de juego; para orientación sobre juego problemático consulta FEJAR: https://fejar.org/ .\n\n" +
+      "Registro de Autoprohibidos del Juego (RGIAJ): información oficial en https://www.ordenacionjuego.es/ . La inscripción impide el acceso a operadores sujetos al registro.\n\n" +
       "La pausa del bot no sustituye la autoexclusión oficial ni los límites de los operadores."
     );
     return;
@@ -1165,11 +1165,11 @@ async function procesarMensaje(env, mensaje) {
 
   if (comando === "/licencia") {
     const lineas = OPERADORES_VERIFICADOS.map(o =>
-      "• " + o.nombre + " — " + o.licenciaSingular + " (" + o.estadoLicencia + ")\\n  " + o.fuenteLicencia
+      "• " + o.nombre + " — " + o.licenciaSingular + " (" + o.estadoLicencia + ")\n  " + o.fuenteLicencia
     );
     await enviarMensaje(env, chatId,
-      "🏛️ COMPROBACIÓN DGOJ\\n\\n" + lineas.join("\\n\\n") +
-      "\\n\\nEste registro del bot es parcial y no representa todos los operadores autorizados en España. Consulta siempre la ficha y los dominios vigentes en el registro oficial: " + URL_DGOJ_REGISTRO
+      "🏛️ COMPROBACIÓN DGOJ\n\n" + lineas.join("\n\n") +
+      "\n\nEste registro del bot es parcial y no representa todos los operadores autorizados en España. Consulta siempre la ficha y los dominios vigentes en el registro oficial: " + URL_DGOJ_REGISTRO
     );
     return;
   }
@@ -1184,19 +1184,19 @@ async function procesarMensaje(env, mensaje) {
     const lineas = historial.slice(-10).reverse().map(x =>
       "• " + new Date(x.fecha).toLocaleString("es-ES", { timeZone: "Europe/Madrid" }) +
       " — " + x.operador + " — " + x.tipo +
-      (x.anterior != null ? "\\n  Antes: " + JSON.stringify(x.anterior) : "") +
-      (x.actual != null ? "\\n  Ahora: " + JSON.stringify(x.actual) : "")
+      (x.anterior != null ? "\n  Antes: " + JSON.stringify(x.anterior) : "") +
+      (x.actual != null ? "\n  Ahora: " + JSON.stringify(x.actual) : "")
     );
     await enviarMensaje(env, chatId,
-      "🕘 HISTORIAL — " + termino + "\\n\\n" +
-      (lineas.length ? lineas.join("\\n\\n") : "No hay cambios históricos guardados para ese título.") +
-      "\\n\\nEl historial empieza a acumularse desde que esta función esté activa."
+      "🕘 HISTORIAL — " + termino + "\n\n" +
+      (lineas.length ? lineas.join("\n\n") : "No hay cambios históricos guardados para ese título.") +
+      "\n\nEl historial empieza a acumularse desde que esta función esté activa."
     );
     return;
   }
 
   if (comando === "/buscar") {
-    const partes = texto.slice("/buscar".length).trim().split(/\\s+/).filter(Boolean);
+    const partes = texto.slice("/buscar".length).trim().split(/\s+/).filter(Boolean);
     let rtpMin = null, casino = "", proveedor = "";
     const termino = [];
     for (const parte of partes) {
@@ -1221,14 +1221,14 @@ async function procesarMensaje(env, mensaje) {
       (rtpMin === null || (j.rtpsPublicados || []).some(x => Number(x.valor) >= rtpMin))
     ).slice(0, 10);
     const lineas = resultados.map((j, i) =>
-      (i + 1) + ". " + j.nombre + "\\n   Casinos: " + (j.operadores || []).join(", ") +
-      "\\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
-      "\\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado")
+      (i + 1) + ". " + j.nombre + "\n   Casinos: " + (j.operadores || []).join(", ") +
+      "\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
+      "\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado")
     );
     await enviarMensaje(env, chatId,
-      "🔎 BÚSQUEDA AVANZADA\\n\\n" +
-      (lineas.length ? lineas.join("\\n\\n") : "No hay coincidencias con esos filtros.") +
-      "\\n\\nVolatilidad no se usa como filtro porque no está confirmada de forma consistente en los catálogos de operadores."
+      "🔎 BÚSQUEDA AVANZADA\n\n" +
+      (lineas.length ? lineas.join("\n\n") : "No hay coincidencias con esos filtros.") +
+      "\n\nVolatilidad no se usa como filtro porque no está confirmada de forma consistente en los catálogos de operadores."
     );
     return;
   }
@@ -1252,14 +1252,14 @@ async function procesarMensaje(env, mensaje) {
       lineas.push(cfg.operador + ": " + (dato?.totalJuegosPaginaPublica ?? "sin datos") + " — " + (dato?.fechaRevision || "sin revisión"));
     }
     await enviarMensaje(env, chatId,
-      "🧰 PANEL ADMIN SLOT HOT\\n\\n" +
-      "Suscripciones Premium registradas: " + premium + "\\n" +
-      "Pruebas gratuitas registradas: " + pruebas + "\\n" +
-      "Chats de alertas: " + (Array.isArray(chats) ? chats.length : 0) + "\\n" +
-      "Catálogo ToolsGambling: " + (estado?.siguienteOffset || 0) + "/" + (estado?.totalFuente || "?") + " — " + (estado?.completado ? "completo" : "pendiente") + "\\n" +
-      "Casino777: " + (casino?.totalJuegosCatalogoPublico ?? "sin datos") + " — " + (casino?.fechaRevision || "sin revisión") + "\\n" +
-      lineas.join("\\n") +
-      "\\n\\nEl panel muestra métricas de KV disponibles; no incluye métricas de entrega de Telegram ni errores históricos que aún no estén instrumentados."
+      "🧰 PANEL ADMIN SLOT HOT\n\n" +
+      "Suscripciones Premium registradas: " + premium + "\n" +
+      "Pruebas gratuitas registradas: " + pruebas + "\n" +
+      "Chats de alertas: " + (Array.isArray(chats) ? chats.length : 0) + "\n" +
+      "Catálogo ToolsGambling: " + (estado?.siguienteOffset || 0) + "/" + (estado?.totalFuente || "?") + " — " + (estado?.completado ? "completo" : "pendiente") + "\n" +
+      "Casino777: " + (casino?.totalJuegosCatalogoPublico ?? "sin datos") + " — " + (casino?.fechaRevision || "sin revisión") + "\n" +
+      lineas.join("\n") +
+      "\n\nEl panel muestra métricas de KV disponibles; no incluye métricas de entrega de Telegram ni errores históricos que aún no estén instrumentados."
     );
     return;
   }
@@ -1280,10 +1280,10 @@ async function procesarMensaje(env, mensaje) {
     const valores = juego.rtpsPublicados || [];
     const lineas = valores.map(x => "• " + x.operador + ": " + x.valor + "% (" + x.tipo + ")");
     await enviarMensaje(env, chatId,
-      "📊 COMPARADOR RTP — " + juego.nombre + "\\n\\n" +
-      (lineas.length ? lineas.join("\\n") : "No hay RTP publicado por operador para este título.") +
-      "\\n\\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
-      "\\n\\nLos valores publicados pueden corresponder a una configuración concreta y no garantizan el RTP de cada sesión. Fuente y fecha deben comprobarse en cada ficha."
+      "📊 COMPARADOR RTP — " + juego.nombre + "\n\n" +
+      (lineas.length ? lineas.join("\n") : "No hay RTP publicado por operador para este título.") +
+      "\n\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
+      "\n\nLos valores publicados pueden corresponder a una configuración concreta y no garantizan el RTP de cada sesión. Fuente y fecha deben comprobarse en cada ficha."
     );
     return;
   }
@@ -1308,7 +1308,7 @@ async function procesarMensaje(env, mensaje) {
       .sort((a, b) => b.media - a.media);
     if (ranking.length < 2) {
       await enviarMensaje(env, chatId,
-        "🏛️ RANKING RTP DE OPERADORES\\n\\nTodavía no hay datos comparables suficientes para publicar un Top 5 fiable. Se necesitan al menos 3 títulos con RTP publicado por operador y datos de 2 operadores como mínimo.\\n\\nNo se rellenan huecos con RTP internacional ni con estimaciones."
+        "🏛️ RANKING RTP DE OPERADORES\n\nTodavía no hay datos comparables suficientes para publicar un Top 5 fiable. Se necesitan al menos 3 títulos con RTP publicado por operador y datos de 2 operadores como mínimo.\n\nNo se rellenan huecos con RTP internacional ni con estimaciones."
       );
       return;
     }
@@ -1316,8 +1316,8 @@ async function procesarMensaje(env, mensaje) {
       (i + 1) + ". " + x.operador + " — media " + x.media.toFixed(2) + "% (" + x.muestra + " juegos)"
     );
     await enviarMensaje(env, chatId,
-      "🏛️ TOP OPERADORES POR RTP PUBLICADO\\n\\n" + lineas.join("\\n") +
-      "\\n\\nMuestra parcial de títulos con RTP visible en páginas públicas. No mide cuánto paga el casino en general, no equivale a RTP configurado para todas las cuentas y no predice resultados. Solo se mostrará cuando haya al menos 3 títulos por operador y 2 operadores comparables."
+      "🏛️ TOP OPERADORES POR RTP PUBLICADO\n\n" + lineas.join("\n") +
+      "\n\nMuestra parcial de títulos con RTP visible en páginas públicas. No mide cuánto paga el casino en general, no equivale a RTP configurado para todas las cuentas y no predice resultados. Solo se mostrará cuando haya al menos 3 títulos por operador y 2 operadores comparables."
     );
     return;
   }
