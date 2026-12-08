@@ -874,13 +874,16 @@ async function obtenerCatalogoUnificado(env) {
   return [...porNombre.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
 }
 
-async function enviarRankingDiario(env) {
-  if (!env.IGAMING_API_KEY || !env.RTP_DB) return;
+async function enviarRankingDiario(env, opciones = {}) {
+  if (!env.IGAMING_API_KEY || !env.RTP_DB) {
+    if (opciones.forzar) throw new Error('Falta IGAMING_API_KEY o RTP_DB');
+    return;
+  }
   const partes = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
   const reloj = Object.fromEntries(partes.map((p) => [p.type, p.value]));
-  if (reloj.hour !== '09' || Number(reloj.minute) > 10) return;
+  if (!opciones.forzar && (reloj.hour !== '09' || Number(reloj.minute) > 10)) return;
   const fecha = reloj.year + '-' + reloj.month + '-' + reloj.day;
-  const chats = await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, 'json') || [];
+  const chats = opciones.chatId ? [String(opciones.chatId)] : await env.RTP_DB.get(CLAVE_CHATS_ALERTAS, 'json') || [];
   if (!Array.isArray(chats) || chats.length === 0) return;
   const pendientes = [];
   for (const chatId of chats) {
