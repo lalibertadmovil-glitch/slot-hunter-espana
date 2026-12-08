@@ -885,7 +885,7 @@ async function enviarRankingDiario(env) {
   const pendientes = [];
   for (const chatId of chats) {
     const claveEnvio = 'ranking:demanda:enviado:' + fecha + ':' + String(chatId);
-    if (!(await env.RTP_DB.get(claveEnvio))) pendientes.push({ chatId, claveEnvio });
+    if (opciones.forzar || !(await env.RTP_DB.get(claveEnvio))) pendientes.push({ chatId, claveEnvio });
   }
   if (pendientes.length === 0) return;
   const url = 'https://i-gaming.tools/api/v1/demand/?by=slot&country=ES&ordering=-volume_12m&page_size=5';
@@ -915,7 +915,7 @@ async function enviarRankingDiario(env) {
   for (const destino of pendientes) {
     try {
       await enviarMensaje(env, destino.chatId, mensaje);
-      await env.RTP_DB.put(destino.claveEnvio, '1', { expirationTtl: 1209600 });
+      if (!opciones.forzar) await env.RTP_DB.put(destino.claveEnvio, '1', { expirationTtl: 1209600 });
     } catch (error) {
       console.error('No se pudo enviar el ranking diario a ' + String(destino.chatId) + ':', error);
     }
@@ -1062,7 +1062,7 @@ async function procesarMensaje(env, mensaje) {
       "🎰 SLOT HOT ESPAÑA\n\n" +
       "🎁 Prueba gratuita de 24 horas. Usa /premium para ver tu acceso.\n\n" +
       "Comandos:\n" +
-      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/buscar\n/comparar juego\n/rankingcasinos\n/historial juego\n/licencia\n/responsable\n/pausa\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
+      "/ayuda\n/estado\n/criterios\n/rtp\n/catalogo\n/importacion\n/catalogos\n/juegos nombre\n/buscar\n/comparar juego\n/rankingcasinos\n/probaranking\n/historial juego\n/licencia\n/responsable\n/pausa\n/alertas\n/probaralerta\n/operadores\n/kvtest\n/casino777" +
       aviso
     );
     return;
@@ -1112,7 +1112,7 @@ async function procesarMensaje(env, mensaje) {
       "/juegos nombre - Buscar un juego en los catálogos\n" +
       "/buscar - Búsqueda avanzada\n" +
       "/comparar juego - Comparar RTP publicado\n" +
-      "/rankingcasinos - Ranking RTP con muestra verificable\n" +
+      "/rankingcasinos - Ranking RTP con muestra verificable\n" +\n      "/probaranking - Prueba del ranking diario (admin)\n" +
       "/historial juego - Historial de cambios\n" +
       "/licencia [dominio] - Comprobar dominio en el piloto DGOJ\n" +
       "/responsable y /pausa - Herramientas de juego responsable\n" +
@@ -1321,6 +1321,22 @@ async function procesarMensaje(env, mensaje) {
       "\nOperadores donde aparece: " + (juego.operadores || []).join(", ") +
       "\n\nLos valores publicados pueden corresponder a una configuración concreta y no garantizan el RTP de cada sesión. Fuente y fecha deben comprobarse en cada ficha."
     );
+    return;
+  }
+
+  if (comando === "/probaranking") {
+    const accesoAdmin = await obtenerAcceso(env, userId);
+    if (accesoAdmin.tipo !== "admin") {
+      await enviarMensaje(env, chatId, "Este comando es solo para el administrador.");
+      return;
+    }
+    try {
+      await enviarRankingDiario(env, { forzar: true, chatId: String(chatId) });
+      await enviarMensaje(env, chatId, "✅ Prueba del ranking completada. Si la fuente o Telegram falla, recibirás el detalle del error.");
+    } catch (error) {
+      console.error("Error en prueba del ranking:", error);
+      await enviarMensaje(env, chatId, "❌ No se pudo enviar el ranking de prueba: " + error.message);
+    }
     return;
   }
 
