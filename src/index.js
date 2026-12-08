@@ -947,56 +947,6 @@ async function enviarRankingDiario(env, opciones = {}) {
 }
 
 
-async function buscarGoogleGemini(env, consulta) {
-  if (!env.GEMINI_API_KEY) return { error: "GEMINI_API_KEY no está configurada." };
-  const consultaLimpia = String(consulta || "").trim().slice(0, 180);
-  if (!consultaLimpia) return { error: "Escribe un título o término para buscar." };
-  const cacheKey = "busqueda:google:" + normalizarNombre(consultaLimpia);
-  if (env.RTP_DB) {
-    const cache = await env.RTP_DB.get(cacheKey, "json");
-    if (cache?.texto) return { ...cache, cache: true };
-  }
-  const prompt =
-    "Busca en Google información web actual sobre esta tragamonedas o término: " + consultaLimpia + ". " +
-    "Prioriza páginas oficiales de fabricantes/proveedores y páginas oficiales de casinos con licencia en España. " +
-    "Resume en español, en un máximo de 5 viñetas y 1200 caracteres. Distingue claramente: nombre exacto del juego, proveedor, " +
-    "páginas que lo mencionan y disponibilidad en casinos españoles solo si una página oficial lo confirma. " +
-    "No inventes RTP, volatilidad, licencias ni disponibilidad; si no puedes verificar un dato, dilo. " +
-    "No afirmes que una web tiene licencia DGOJ sin evidencia oficial. No recomiendes apostar ni prometas premios.";
-  const respuesta = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: prompt }] }],
-        tools: [{ googleSearch: {} }],
-        generationConfig: { temperature: 1, maxOutputTokens: 700 }
-      })
-    }
-  );
-  const datos = await respuesta.json().catch(() => ({}));
-  if (!respuesta.ok) {
-    const detalle = datos?.error?.message || "respuesta no válida";
-    throw new Error("Google Search/Gemini HTTP " + respuesta.status + ": " + String(detalle).slice(0, 220));
-  }
-  const candidato = datos?.candidates?.[0];
-  const textoRespuesta = (candidato?.content?.parts || []).map(p => p.text || "").filter(Boolean).join("\n").trim();
-  const grounding = candidato?.groundingMetadata || candidato?.grounding_metadata || {};
-  const fuentes = [];
-  for (const bloque of grounding.groundingChunks || grounding.grounding_chunks || []) {
-    const web = bloque.web || {};
-    if (web.uri && /^https?:\/\//i.test(web.uri) && !fuentes.some(x => x.url === web.uri)) {
-      fuentes.push({ titulo: String(web.title || "Fuente web").slice(0, 120), url: web.uri });
-    }
-  }
-  const sugerencias = (grounding.webSearchQueries || grounding.web_search_queries || [])
-    .filter(x => typeof x === "string" && x.trim()).slice(0, 3);
-  if (!textoRespuesta && !fuentes.length) throw new Error("Google no devolvió resultados fundamentados para esta búsqueda.");
-  const resultado = { texto: textoRespuesta.slice(0, 1500), fuentes: fuentes.slice(0, 4), sugerencias, consultadoEn: new Date().toISOString() };
-  if (env.RTP_DB) await env.RTP_DB.put(cacheKey, JSON.stringify(resultado), { expirationTtl: 21600 });
-  return resultado;
-}
 
 async function procesarMensaje(env, mensaje) {
   if (!mensaje?.chat?.id) return;
@@ -1306,14 +1256,14 @@ async function procesarMensaje(env, mensaje) {
   }
 
   if (comando === "/buscar") {
-    const partes = texto.slice("/buscar".length).trim().split(/\s+/).filter(Boolean);
+    const partes = texto.slice("/buscar".length).trim().split(/\\s+/).filter(Boolean);
     let rtpMin = null, casino = "", proveedor = "", pagina = 1;
     const termino = [];
     for (const parte of partes) {
       const rtpMatch = parte.match(/^rtp>=([0-9]{1,3}(?:[.,][0-9]+)?)$/i);
       const casinoMatch = parte.match(/^casino=(.+)$/i);
       const proveedorMatch = parte.match(/^proveedor=(.+)$/i);
-      const paginaMatch = parte.match(/^pagina=(\d+)$/i);
+      const paginaMatch = parte.match(/^pagina=(\\d+)$/i);
       if (rtpMatch) rtpMin = Number(rtpMatch[1].replace(",", "."));
       else if (casinoMatch) casino = casinoMatch[1].toLowerCase();
       else if (proveedorMatch) proveedor = proveedorMatch[1].toLowerCase();
@@ -1322,7 +1272,7 @@ async function procesarMensaje(env, mensaje) {
     }
     const consulta = termino.join(" ").trim();
     if (consulta.length < 2) {
-      await enviarMensaje(env, chatId, "Indica un título o término. Ejemplo: /buscar Twin Spin. Buscaré en el catálogo local y también en Google.");
+      await enviarMensaje(env, chatId, "Indica un título o término. Ejemplo: /buscar Twin Spin. Buscaré en el catálogo local.");
       return;
     }
     if (rtpMin !== null && (!Number.isFinite(rtpMin) || rtpMin < 50 || rtpMin > 100)) {
@@ -1335,7 +1285,7 @@ async function procesarMensaje(env, mensaje) {
     }
     const catalogo = await obtenerCatalogoUnificado(env);
     const normalizarTokens = valor => String(valor || "").toLowerCase().normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+      .replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\\s+/g, " ");
     const q = normalizarTokens(consulta);
     const resultados = catalogo.filter(j => {
       const nombre = normalizarTokens(j.nombre);
@@ -1350,45 +1300,21 @@ async function procesarMensaje(env, mensaje) {
     const inicio = (pagina - 1) * porPagina;
     const paginaResultados = resultados.slice(inicio, inicio + porPagina);
     const lineas = paginaResultados.map((j, i) =>
-      (inicio + i + 1) + ". " + j.nombre + "\n   Casinos: " + ((j.operadores || []).join(", ") || "No confirmado en operadores españoles") +
-      "\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
-      "\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado por operador") +
-      (j.rtpFuenteInternacional != null ? "\n   RTP de referencia internacional: " + j.rtpFuenteInternacional + "% (no atribuido a casinos españoles)" : "")
+      (inicio + i + 1) + ". " + j.nombre + "\\n   Casinos: " + ((j.operadores || []).join(", ") || "No confirmado en operadores españoles") +
+      "\\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
+      "\\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado por operador") +
+      (j.rtpFuenteInternacional != null ? "\\n   RTP de referencia internacional: " + j.rtpFuenteInternacional + "% (no atribuido a casinos españoles)" : "")
     );
-    let web = null;
-    let errorWeb = "";
-    try {
-      web = await buscarGoogleGemini(env, consulta + (casino ? " casino " + casino : "") + (proveedor ? " proveedor " + proveedor : ""));
-    } catch (error) {
-      console.error("Error en búsqueda web Google:", error);
-      errorWeb = "Google no está disponible: " + String(error?.message || error || "error desconocido").slice(0, 240) + ". Se muestran los resultados del catálogo local.";
-    }
     const secciones = [];
     secciones.push("🔎 CATÁLOGO SLOT HOT — " + resultados.length + " coincidencia(s)" + (resultados.length ? " · página " + pagina + "/" + totalPaginas : ""));
-    if (lineas.length) secciones.push(lineas.join("\n\n"));
+    if (lineas.length) secciones.push(lineas.join("\\n\\n"));
     else secciones.push("Catálogo local: sin coincidencias exactas con esos filtros.");
-    if (web?.texto) {
-      secciones.push("🌐 BÚSQUEDA WEB EN GOOGLE\n" + web.texto);
-      if (web.fuentes?.length) secciones.push("Fuentes consultadas:\n" + web.fuentes.slice(0, 4).map((f, i) => (i + 1) + ". " + f.titulo + "\n" + f.url).join("\n"));
-      else secciones.push("Google no devolvió enlaces de fuente verificables para mostrar.");
-    } else {
-      secciones.push("🌐 BÚSQUEDA WEB\n" + (errorWeb || "No se han obtenido resultados web."));
-    }
     if (pagina < totalPaginas) {
       secciones.push("Más resultados locales: /buscar " + consulta + (casino ? " casino=" + casino : "") +
         (proveedor ? " proveedor=" + proveedor : "") + (rtpMin !== null ? " rtp>=" + rtpMin : "") + " pagina=" + (pagina + 1));
     }
-    secciones.push("La búsqueda web no confirma por sí sola disponibilidad ni licencia en España. El RTP solo se atribuye a un operador cuando aparece publicado en su fuente; el RTP internacional es una referencia separada.");
-    const mensajeRespuesta = secciones.join("\n\n").slice(0, 3900);
-    const teclado = (web?.sugerencias || []).slice(0, 3).map(qs => [{
-      text: ("Buscar en Google: " + qs).slice(0, 60),
-      url: "https://www.google.com/search?q=" + encodeURIComponent(qs)
-    }]);
-    if (teclado.length) {
-      await telegram(env, "sendMessage", { chat_id: chatId, text: mensajeRespuesta, reply_markup: { inline_keyboard: teclado } });
-    } else {
-      await enviarMensaje(env, chatId, mensajeRespuesta);
-    }
+    secciones.push("Búsqueda realizada únicamente en el catálogo local. No se realizan llamadas a Google/Gemini ni se consume cuota externa. La presencia pública no garantiza disponibilidad; el RTP solo se atribuye a un operador cuando aparece publicado en su fuente.");
+    await enviarMensaje(env, chatId, secciones.join("\\n\\n").slice(0, 3900));
     return;
   }
 
