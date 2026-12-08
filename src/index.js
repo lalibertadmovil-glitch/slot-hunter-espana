@@ -1788,6 +1788,8 @@ export default {
           return;
         }
 
+        await enviarRankingDiario(env);
+
         const adicionales = await escanearOperadoresAdicionales(env);
         console.log("Exploración adicional:", adicionales);
 
@@ -1811,7 +1813,7 @@ export default {
           });
         }
 
-        await enviarRankingDiario(env);
+
       } catch (error) {
         console.error("Error en tarea automática:", error);
       }
