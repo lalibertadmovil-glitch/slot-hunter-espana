@@ -852,19 +852,40 @@ async function obtenerCatalogoUnificado(env) {
     const nombre = String(juego?.nombre || "").trim();
     const clave = normalizarNombre(nombre);
     if (!clave) return;
-    if (!porNombre.has(clave)) porNombre.set(clave, { nombre, proveedores: [], operadores: [], rtpsPublicados: [], volatilidad: null, fuentes: [], fechasVerificacion: [] });
+    if (!porNombre.has(clave)) porNombre.set(clave, { nombre, proveedores: [], operadores: [], rtpsPublicados: [], rtpFuenteInternacional: null, volatilidad: null, fuentes: [], fechasVerificacion: [] });
     const item = porNombre.get(clave);
     if (juego.proveedor && !item.proveedores.includes(juego.proveedor)) item.proveedores.push(juego.proveedor);
-    if (!item.operadores.includes(operador)) item.operadores.push(operador);
-    if (juego.rtp != null && Number.isFinite(Number(juego.rtp))) {
+    if (operador && !item.operadores.includes(operador)) item.operadores.push(operador);
+    if (juego.rtp != null && Number.isFinite(Number(juego.rtp)) && operador) {
       const dato = { operador, valor: Number(juego.rtp), tipo: juego.rtpFuente || "RTP publicado en página del operador" };
       if (!item.rtpsPublicados.some(x => x.operador === dato.operador && x.valor === dato.valor)) item.rtpsPublicados.push(dato);
     }
+    if (juego.rtpFuenteInternacional != null && Number.isFinite(Number(juego.rtpFuenteInternacional))) {
+      item.rtpFuenteInternacional = Number(juego.rtpFuenteInternacional);
+    }
     if (fuente && !item.fuentes.includes(fuente)) item.fuentes.push(fuente);
-    if (fechaRevision && !item.fechasVerificacion.some(x => x.operador === operador && x.fecha === fechaRevision)) {
+    if (fechaRevision && operador && !item.fechasVerificacion.some(x => x.operador === operador && x.fecha === fechaRevision)) {
       item.fechasVerificacion.push({ operador, fecha: fechaRevision });
     }
   };
+
+  // El catálogo internacional amplía la búsqueda, pero no se presenta como
+  // disponibilidad en España ni como RTP configurado por un operador.
+  const estado = await obtenerEstado(env);
+  if (estado?.completado && Number(estado.totalFuente) > 0) {
+    for (let offset = 0; offset < Number(estado.totalFuente); offset += TAMANO_TANDA) {
+      const lote = await env.RTP_DB.get("catalogo:tools:" + offset, "json");
+      if (!Array.isArray(lote)) continue;
+      for (const juego of lote) {
+        agregar({
+          nombre: juego.canonical_name,
+          proveedor: juego.provider_display,
+          rtpFuenteInternacional: juego.stated_rtp
+        }, null, "ToolsGambling (catálogo internacional, CC BY 4.0)", estado.ultimaImportacion);
+      }
+    }
+  }
+
   const casino = await env.RTP_DB.get(CLAVE_CASINO777, "json");
   for (const juego of casino?.juegosCatalogo || []) agregar(juego, "Casino777 España", juego.fuente || URL_CASINO777, casino?.fechaRevision);
   for (const config of ESCANEOS_ADICIONALES) {
@@ -1235,38 +1256,61 @@ async function procesarMensaje(env, mensaje) {
 
   if (comando === "/buscar") {
     const partes = texto.slice("/buscar".length).trim().split(/\s+/).filter(Boolean);
-    let rtpMin = null, casino = "", proveedor = "";
+    let rtpMin = null, casino = "", proveedor = "", pagina = 1;
     const termino = [];
     for (const parte of partes) {
       const rtpMatch = parte.match(/^rtp>=([0-9]{1,3}(?:[.,][0-9]+)?)$/i);
       const casinoMatch = parte.match(/^casino=(.+)$/i);
       const proveedorMatch = parte.match(/^proveedor=(.+)$/i);
+      const paginaMatch = parte.match(/^pagina=(\d+)$/i);
       if (rtpMatch) rtpMin = Number(rtpMatch[1].replace(",", "."));
       else if (casinoMatch) casino = casinoMatch[1].toLowerCase();
       else if (proveedorMatch) proveedor = proveedorMatch[1].toLowerCase();
+      else if (paginaMatch) pagina = Number(paginaMatch[1]);
       else termino.push(parte);
     }
     if (rtpMin !== null && (!Number.isFinite(rtpMin) || rtpMin < 50 || rtpMin > 100)) {
       await enviarMensaje(env, chatId, "El filtro RTP debe estar entre 50 y 100. Ejemplo: /buscar rtp>=96 casino=betway");
       return;
     }
+    if (!Number.isInteger(pagina) || pagina < 1) {
+      await enviarMensaje(env, chatId, "El número de página debe ser 1 o superior. Ejemplo: /buscar twin-spin pagina=2");
+      return;
+    }
     const catalogo = await obtenerCatalogoUnificado(env);
-    const q = normalizarNombre(termino.join(" "));
-    const resultados = catalogo.filter(j =>
-      (!q || normalizarNombre(j.nombre).includes(q)) &&
-      (!casino || (j.operadores || []).some(x => x.toLowerCase().includes(casino))) &&
-      (!proveedor || (j.proveedores || []).some(x => x.toLowerCase().includes(proveedor))) &&
-      (rtpMin === null || (j.rtpsPublicados || []).some(x => Number(x.valor) >= rtpMin))
-    ).slice(0, 10);
-    const lineas = resultados.map((j, i) =>
-      (i + 1) + ". " + j.nombre + "\n   Casinos: " + (j.operadores || []).join(", ") +
+    const normalizarTokens = valor => String(valor || "").toLowerCase().normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+    const q = normalizarTokens(termino.join(" "));
+    const resultados = catalogo.filter(j => {
+      const nombre = normalizarTokens(j.nombre);
+      const coincideNombre = !q || (" " + nombre + " ").includes(" " + q + " ");
+      return coincideNombre &&
+        (!casino || (j.operadores || []).some(x => x.toLowerCase().includes(casino))) &&
+        (!proveedor || (j.proveedores || []).some(x => x.toLowerCase().includes(proveedor))) &&
+        (rtpMin === null || (j.rtpsPublicados || []).some(x => Number(x.valor) >= rtpMin));
+    });
+    const porPagina = 8;
+    const totalPaginas = Math.max(1, Math.ceil(resultados.length / porPagina));
+    if (pagina > totalPaginas) {
+      await enviarMensaje(env, chatId, "Solo hay " + totalPaginas + " página(s) de resultados. Usa /buscar " + termino.join(" ") + (casino ? " casino=" + casino : "") + (proveedor ? " proveedor=" + proveedor : "") + (rtpMin !== null ? " rtp>=" + rtpMin : "") + ".");
+      return;
+    }
+    const inicio = (pagina - 1) * porPagina;
+    const paginaResultados = resultados.slice(inicio, inicio + porPagina);
+    const lineas = paginaResultados.map((j, i) =>
+      (inicio + i + 1) + ". " + j.nombre + "\n   Casinos: " + ((j.operadores || []).join(", ") || "No confirmado en operadores españoles") +
       "\n   Proveedor: " + ((j.proveedores || []).join(", ") || "No confirmado") +
-      "\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado")
+      "\n   RTP publicado: " + ((j.rtpsPublicados || []).map(x => x.operador + " " + x.valor + "%").join("; ") || "No confirmado por operador") +
+      (j.rtpFuenteInternacional != null ? "\n   RTP de referencia internacional: " + j.rtpFuenteInternacional + "% (no atribuido a casinos españoles)" : "")
     );
+    const siguiente = pagina < totalPaginas
+      ? "\n\nMás resultados: /buscar " + termino.join(" ") + (casino ? " casino=" + casino : "") + (proveedor ? " proveedor=" + proveedor : "") + (rtpMin !== null ? " rtp>=" + rtpMin : "") + " pagina=" + (pagina + 1)
+      : "";
     await enviarMensaje(env, chatId,
-      "🔎 BÚSQUEDA AVANZADA\n\n" +
+      "🔎 BÚSQUEDA AVANZADA — " + resultados.length + " coincidencia(s) · página " + pagina + "/" + totalPaginas + "\n\n" +
       (lineas.length ? lineas.join("\n\n") : "No hay coincidencias con esos filtros.") +
-      "\n\nVolatilidad no se usa como filtro porque no está confirmada de forma consistente en los catálogos de operadores."
+      siguiente +
+      "\n\nEl catálogo internacional amplía los títulos buscables; no confirma disponibilidad en España. El RTP internacional no es el RTP configurado por un casino. Volatilidad no confirmada."
     );
     return;
   }
