@@ -921,6 +921,7 @@ async function enviarRankingDiario(env, opciones = {}) {
       if (!opciones.forzar) await env.RTP_DB.put(destino.claveEnvio, '1', { expirationTtl: 1209600 });
     } catch (error) {
       console.error('No se pudo enviar el ranking diario a ' + String(destino.chatId) + ':', error);
+      if (opciones.forzar) throw error;
     }
   }
 }
