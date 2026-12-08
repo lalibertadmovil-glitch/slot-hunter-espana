@@ -1188,22 +1188,22 @@ async function procesarMensaje(env, mensaje) {
   }
 
   if (comando === "/licencia") {
-    const dominio = texto.slice("/licencia".length).trim().toLowerCase().replace(/^https?:\\/\\//, "").replace(/^www\\./, "").split("/")[0];
+    const dominio = texto.slice("/licencia".length).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
     if (dominio) {
       const operador = OPERADORES_VERIFICADOS.find(o => (o.dominios || []).some(d => d.toLowerCase() === dominio));
       await enviarMensaje(env, chatId,
         operador
-          ? "✅ DOMINIO INCLUIDO EN EL PILOTO DGOJ\\n\\nDominio: " + dominio + "\\nOperador: " + operador.nombre + "\\nLicencia singular: " + operador.licenciaSingular + "\\nFicha oficial: " + operador.fuenteLicencia + "\\n\\nLa lista local puede quedar desactualizada. Confirma el dominio vigente en el registro oficial: " + URL_DGOJ_REGISTRO
-          : "⚠️ DOMINIO NO ENCONTRADO EN EL PILOTO\\n\\n" + dominio + " no figura en la lista local parcial del bot. Esto no demuestra por sí solo que sea ilegal. Comprueba el titular y el dominio en el registro oficial DGOJ: " + URL_DGOJ_REGISTRO
+          ? "✅ DOMINIO INCLUIDO EN EL PILOTO DGOJ\n\nDominio: " + dominio + "\nOperador: " + operador.nombre + "\nLicencia singular: " + operador.licenciaSingular + "\nFicha oficial: " + operador.fuenteLicencia + "\n\nLa lista local puede quedar desactualizada. Confirma el dominio vigente en el registro oficial: " + URL_DGOJ_REGISTRO
+          : "⚠️ DOMINIO NO ENCONTRADO EN EL PILOTO\n\n" + dominio + " no figura en la lista local parcial del bot. Esto no demuestra por sí solo que sea ilegal. Comprueba el titular y el dominio en el registro oficial DGOJ: " + URL_DGOJ_REGISTRO
       );
       return;
     }
     const lineas = OPERADORES_VERIFICADOS.map(o =>
-      "• " + o.nombre + " — " + o.licenciaSingular + " (" + o.estadoLicencia + ")\\n  Dominios del piloto: " + (o.dominios || []).join(", ") + "\\n  " + o.fuenteLicencia
+      "• " + o.nombre + " — " + o.licenciaSingular + " (" + o.estadoLicencia + ")\n  Dominios del piloto: " + (o.dominios || []).join(", ") + "\n  " + o.fuenteLicencia
     );
     await enviarMensaje(env, chatId,
-      "🏛️ COMPROBACIÓN DGOJ\\n\\n" + lineas.join("\\n\\n") +
-      "\\n\\nEste registro del bot es parcial y no representa todos los operadores autorizados en España. Consulta siempre la ficha y los dominios vigentes en el registro oficial: " + URL_DGOJ_REGISTRO
+      "🏛️ COMPROBACIÓN DGOJ\n\n" + lineas.join("\n\n") +
+      "\n\nEste registro del bot es parcial y no representa todos los operadores autorizados en España. Consulta siempre la ficha y los dominios vigentes en el registro oficial: " + URL_DGOJ_REGISTRO
     );
     return;
   }
