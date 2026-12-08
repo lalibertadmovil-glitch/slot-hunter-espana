@@ -1178,7 +1178,7 @@ async function procesarMensaje(env, mensaje) {
       "🛡️ JUEGO RESPONSABLE\n\n" +
       "Slot Hot es una herramienta informativa: no predice premios ni recomienda recuperar pérdidas. Puedes activar una pausa con /pausa 24 (entre 1 y 168 horas).\n\n" +
       "Si jugar deja de ser una actividad de ocio o te causa problemas, detente y busca ayuda. En España puedes consultar los recursos oficiales de la DGOJ y el servicio de ayuda 024 no es un servicio específico de juego; para orientación sobre juego problemático consulta FEJAR: https://fejar.org/ .\n\n" +
-      "Registro de Autoprohibidos del Juego (RGIAJ): información oficial en https://www.ordenacionjuego.es/ . La inscripción impide el acceso a operadores sujetos al registro.\n\n" +
+      "Registro de Autoprohibidos del Juego (RGIAJ): información oficial en https://ordenacionjuego.es/participantes-juego/juego-seguro/rgiaj . La inscripción impide el acceso a operadores sujetos al registro.\n\n" +
       "La pausa del bot no sustituye la autoexclusión oficial ni los límites de los operadores."
     );
     return;
