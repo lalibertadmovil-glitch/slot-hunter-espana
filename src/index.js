@@ -1116,7 +1116,8 @@ async function procesarMensaje(env, mensaje) {
       "/juegos nombre - Buscar un juego en los catálogos\n" +
       "/buscar - Búsqueda avanzada\n" +
       "/comparar juego - Comparar RTP publicado\n" +
-      "/rankingcasinos - Ranking RTP con muestra verificable\n" +\n      "/probaranking - Prueba del ranking diario (admin)\n" +
+      "/rankingcasinos - Ranking RTP con muestra verificable\n" +
+      "/probaranking - Prueba del ranking diario (admin)\n" +
       "/historial juego - Historial de cambios\n" +
       "/licencia [dominio] - Comprobar dominio en el piloto DGOJ\n" +
       "/responsable y /pausa - Herramientas de juego responsable\n" +
